@@ -898,6 +898,14 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                     if (s.clients[j].live && (next < 0 || s.clients[j].used > s.clients[next].used)) next = j;
                 use_voice(&s, next);
                 always = next >= 0 && s.clients[next].always, samples = 0, pending_n = 0;
+                // (and the agent is the one its open conversation sends to: replies come to it as its
+                // own, and what it says next goes there; the one gone's would file another agent's
+                // replies under its open conversation, and send it what it types)
+                if (next >= 0 && *s.clients[next].target && SDL_strcmp(s.clients[next].target, target)) {
+                    SDL_strlcpy(target, s.clients[next].target, sizeof target);
+                    SDL_strlcpy(target_tab, s.clients[next].tab, sizeof target_tab);
+                    gear_target_remember(models, target, "");
+                }
                 if (pipe) gear_pipeline_cancel(pipe);
             }
         }
