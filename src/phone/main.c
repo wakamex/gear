@@ -1614,7 +1614,13 @@ static void take_picked(app *a) {
 // folder under pasted/ and attached. False when the clipboard holds text, which a paste puts in as text,
 // or no image.
 static bool paste_image(app *a) {
-    if (SDL_HasClipboardText()) return false;
+    // (the clipboard's text read, rather than SDL_HasClipboardText: on Windows SDL learns what the
+    // clipboard holds when the window gains focus, so a screenshot taken while the app had it still
+    // showed as the text copied before, and the paste put in nothing)
+    char *text = SDL_GetClipboardText();
+    bool has_text = text && *text;
+    SDL_free(text);
+    if (has_text) return false;
     char path[1100];
     settings_path(a, path, sizeof path, "pasted");
     SDL_CreateDirectory(path);
