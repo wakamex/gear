@@ -687,7 +687,8 @@ static void take_frames(app *a) {
                 entry *with = gs_json_count(gs_json_get(o, "actions")) ? kept_message(a, who, text, mine) : NULL;
                 if (with && !with->actions) with->actions = actions_of(o), with->laid_w = 0, save_answers(a, with);
                 // (read aloud when new, as the setting asks: not one given again on connecting)
-                bool wanted = a->read == READ_ALL || (a->read == READ_OPEN && !SDL_strcmp(who, a->open));
+                // (with "all" open, "this conversation" is every one)
+                bool wanted = a->read == READ_ALL || (a->read == READ_OPEN && (!SDL_strcmp(who, a->open) || is_all(a->open)));
                 if (!had && !mine && !quiet && wanted && !gs_json_bool(gs_json_get(o, "again"), false) && !SDL_GetAtomicInt(&behind) &&
                     a->to_read_count < (int)SDL_arraysize(a->to_read))
                     a->to_read[a->to_read_count++] = a->history[a->count - 1].text;
