@@ -286,6 +286,11 @@ static void load_history(app *a) {
 
 // ---- Conversations ----
 
+// The conversation the picker's "all" opens: every conversation's messages together, each under its
+// agent's name, to read; a name opens its own conversation, to answer there.
+static const char ALL[] = "*";
+static bool is_all(const char *key) { return !SDL_strcmp(key, ALL); }
+
 // The conversation of the agent sent to now.
 static const char *here(app *a) { return a->tab[0] ? a->tab : a->target[0] ? a->target : "read back"; }
 
@@ -410,6 +415,7 @@ static bool unseen_conversation(app *a, bool newest, char *out, size_t size) {
 // agent from now on (asked of the computer when connected, and again on connecting).
 static void open_conversation(app *a, const char *who) {
     SDL_strlcpy(a->open, who, sizeof a->open);
+    if (is_all(who)) { save_settings(a); return; }  // (not an agent's: nothing to tell the computer, nothing seen)
     int *n = unread_of(a, who, false);
     if (n && *n) *n = 0, save_unread(a);
     gs_notify_close(who);
@@ -429,7 +435,7 @@ static void add_message_at(app *a, const char *text, const char *who, const char
     SDL_strlcpy(a->history[a->count - 1].harness, harness, sizeof a->history[a->count - 1].harness);
     // (an answer in the conversation the note is about ends its "waiting for")
     if (!mine && !quiet && *a->note_for && !SDL_strcmp(who, a->note_for)) a->note[0] = 0;
-    if (!SDL_strcmp(who, a->open)) a->fresh = true;
+    if (!SDL_strcmp(who, a->open) || is_all(a->open)) a->fresh = true;
     gs_jval *o = gs_jval_object();
     gs_jval_set(o, "at", gs_jval_str(at));
     gs_jval_set(o, "who", gs_jval_str(who));
@@ -652,7 +658,7 @@ static void take_frames(app *a) {
             if (a->always && !a->always_sent) gp_link_send(a->link, 'O', "1", 1), a->always_sent = true;
             // The conversation open sends to its agent, asked for once; with none open, the agent's.
             if (!a->open[0]) open_conversation(a, here(a));
-            else if (SDL_strcmp(a->open, here(a)) && SDL_strcmp(a->open, "read back") && SDL_strcmp(a->asked, a->open)) {
+            else if (SDL_strcmp(a->open, here(a)) && SDL_strcmp(a->open, "read back") && !is_all(a->open) && SDL_strcmp(a->asked, a->open)) {
                 gp_link_send(a->link, 'T', a->open, (uint32_t)SDL_strlen(a->open)), SDL_strlcpy(a->asked, a->open, sizeof a->asked);
                 char line[300];  // (to phone-debug.log: which conversation a greeting was answered with)
                 int n = SDL_snprintf(line, sizeof line, "greeted on connection %d as %s: sending to %s, which is open", a->session, here(a), a->open);
@@ -1270,6 +1276,9 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
     gs_rect head = gs_cut_top(&in, px * 2);
     gs_rect close = gs_cut_right(&head, gs_ui_text_width(ui, "close", px) + 16);
     gs_ui_text(ui, close, "close", px, gs_ui_hovered(ui, close) ? ACCENT : TEXT, 1);
+    // ("all" beside it: every conversation's messages together)
+    gs_rect everything = gs_cut_right(&head, gs_ui_text_width(ui, "all", px) + 24);
+    gs_ui_text(ui, everything, "all", px, gs_ui_hovered(ui, everything) || is_all(a->open) ? ACCENT : TEXT, 1);
     gs_ui_text(ui, head, "Conversations", px, DIM, -1);
     // (with a keyboard, the search field has it from the frame the list opens, however it was opened, so
     // typing searches at once; on the phone, where that would bring up the keyboard over the list, a tap does)
@@ -1281,6 +1290,7 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
     gs_ui_field(ui, gs_cut_top(&in, px * 2.4f), "pick", typed, sizeof typed, "search conversations and agents");
     gs_cut_top(&in, 8);
     bool done = gs_ui_clicked(ui, close) || gs_ui_key(ui, SDLK_AC_BACK, 0) || gs_ui_key(ui, SDLK_ESCAPE, 0) || tapped_outside;
+    if (gs_ui_clicked(ui, everything)) open_conversation(a, ALL), done = true;
     keep_agents_current(a);
     const char *chosen = NULL;
     if (!n) gs_ui_text(ui, gs_cut_top(&in, px * 2), count ? "nothing matches" : "looking for agents…", px, DIM, -1);
@@ -1415,9 +1425,17 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
         gs_ui_text(ui, (gs_rect){ x, at.y + 2, mark, mark }, "you", small * 0.6f, DIM, 0);
     }
     char label[200];
-    SDL_snprintf(label, sizeof label, "%s", e->mine ? "you" : *e->speaker ? e->speaker : e->who);
+    // (in "all", the user's own to which conversation, and a tap on the name opens that conversation)
+    bool everything = !preview && is_all(a->open);
+    if (everything && e->mine) SDL_snprintf(label, sizeof label, "you \u2192 %s", e->who);
+    else SDL_snprintf(label, sizeof label, "%s", e->mine ? "you" : *e->speaker ? e->speaker : e->who);
     gs_rect line = { x + mark + 6, at.y, w - mark - 6, head };
-    gs_ui_text(ui, line, label, small, e->mine ? DIM : ACCENT, -1);
+    float label_w = gs_ui_text(ui, line, label, small, e->mine ? DIM : ACCENT, -1);
+    if (everything && e->who[0]) {
+        gs_rect name = { line.x - mark - 6, line.y, label_w + mark + 6, line.h };
+        if (gs_ui_hovered(ui, name)) gs_ui_fill(ui, (gs_rect){ line.x, line.y + line.h - 3, label_w, 1 }, ACCENT);
+        if (gs_ui_clicked(ui, name)) open_conversation(a, e->who), gs_ui_focus(ui, "compose");
+    }
     // (what is being said now has no time yet, nor a speaker)
     bool said_now = !e->at[0];
     float time_w = gs_ui_text(ui, line, said_now ? "now" : e->at, small, DIM, 1);
@@ -1488,7 +1506,7 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     if (SDL_strcmp(last_keys[preview], key)) SDL_strlcpy(last_keys[preview], key, 128), *last_count = -1;
     int shown = 0;
     for (int i = 0; i < a->count; i++)
-        if (!SDL_strcmp(a->history[i].who, key)) shown++;
+        if (is_all(key) || !SDL_strcmp(a->history[i].who, key)) shown++;
     if (!preview) a->mark_y = -1;  // (set again where the sentence heard is drawn)
     // (at its end while its newest message shows, by where that started last frame)
     static float heights[2] = { 0, 0 }, newest_at[2] = { 0, 0 };
@@ -1503,7 +1521,7 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     float near_top = page.y + scroll - r.h, near_end = page.y + scroll + 2 * r.h;
     for (int i = 0; i < a->count; i++) {
         entry *e = &a->history[i];
-        if (SDL_strcmp(e->who, key)) continue;
+        if (!is_all(key) && SDL_strcmp(e->who, key)) continue;
         bool speaking = !preview && a->saying == e->text && a->mood == SPEAKING;
         newest = y;
         if (e->laid_w != page.w || e->laid_unfolded != e->unfolded)
@@ -1708,7 +1726,7 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
     for (int i = 0; i < a->unread_count; i++) elsewhere += SDL_strcmp(a->unread[i].who, key) && !is_muted(a, a->unread[i].who) ? a->unread[i].n : 0;
     char label[200], count_text[16] = "";
     if (elsewhere) SDL_snprintf(count_text, sizeof count_text, "%d", elsewhere);
-    SDL_snprintf(label, sizeof label, "→ %s", key[0] ? key : "nobody: read back");
+    SDL_snprintf(label, sizeof label, "→ %s", is_all(key) ? "all" : key[0] ? key : "nobody: read back");
     // (the name cut short, when long, to leave the count its room)
     bool to_next = false, quiet = key[0] && is_muted(a, key) && logo_of("muted");
     float d = small * 1.5f, badge_w = elsewhere ? SDL_max(d, gs_ui_text_width(ui, count_text, small) + 10) : 0, bell = quiet ? px + 8 : 0;
@@ -1806,9 +1824,9 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
         gs_ui_round(ui, clip, 6, RAISED);
         gs_ui_text(ui, clip, "+", px * 1.3f, !preview && gs_ui_hovered(ui, clip) ? ACCENT : TEXT, 0);
         if (!preview && gs_ui_clicked(ui, clip)) SDL_ShowOpenFileDialog(picked_files, NULL, main_window, NULL, 0, NULL, true);
-        if (preview) {
+        if (preview || is_all(key)) {
             gs_ui_outline(ui, box, 4, 1, BORDER);
-            gs_ui_text(ui, gs_inset(box, 8), "type a message", small, DIM, -1);
+            gs_ui_text(ui, gs_inset(box, 8), is_all(key) && !preview ? "tap a name to answer in its conversation" : "type a message", small, DIM, -1);
         } else {
             // (tucked away, what the character's line said shows in the empty box, when it is news)
             const char *placeholder = small_one && SDL_strcmp(now, "hold to talk") ? now : "type a message";
@@ -2438,6 +2456,7 @@ int main(int argc, char **argv) {
                      "| Exam strategy | Portuguese | 15.4 | 8% | 1% |\n\n- German shares words like \"in\", \"so\", \"was\" and \"will\" with English, so a clean German transcript scores about 15% here.",
                  "transcribe", "12:53", false);
         if (!SDL_strcmp(argv[3], "table")) SDL_strlcpy(a.open, "transcribe", sizeof a.open);
+        if (!SDL_strcmp(argv[3], "all")) SDL_strlcpy(a.open, ALL, sizeof a.open);  // (every conversation together)
         if (!SDL_strcmp(argv[3], "compact")) a.compact = true;
         if (!SDL_strcmp(argv[3], "muted") || !SDL_strcmp(argv[3], "mutedpick"))  // (voice and personal muted)
             SDL_strlcpy(a.muted[0], "voice", 128), SDL_strlcpy(a.muted[1], "personal", 128), a.muted_count = 2;
@@ -2610,7 +2629,7 @@ int main(int argc, char **argv) {
                 // wakterm, passing muted ones by; F3 mutes the open conversation, or unmutes it.
                 if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !a.setup && !a.viewing && (e.key.key == SDLK_F1 || e.key.key == SDLK_F2 || e.key.key == SDLK_F3)) {
                     char to[128];
-                    if (e.key.key == SDLK_F3) { if (a.open[0]) toggle_muted(&a, a.open); }
+                    if (e.key.key == SDLK_F3) { if (a.open[0] && !is_all(a.open)) toggle_muted(&a, a.open); }
                     else if (unseen_conversation(&a, e.key.key == SDLK_F1, to, sizeof to)) a.picking = false, open_conversation(&a, to), gs_ui_focus(ui, "compose");
                     continue;
                 }
