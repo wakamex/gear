@@ -52,6 +52,10 @@ void gear_volume_remember(const char *dir, float volume);
 // The voice last chosen in the window (dir/voice.txt), else alba.
 gear_model gear_voice_remembered(const char *dir);
 void gear_voice_remember(const char *dir, gear_model voice);
+// The voice kept by name ("alba", "mary", or "owen", kale-tts-1-nano's, which gear-kale speaks), and
+// keeping one; gear_voice_remembered gives alba for owen.
+void gear_voice_name(const char *dir, char *out, size_t size);
+void gear_voice_name_remember(const char *dir, const char *name);
 // The agent the window last sent to, and the host it ran on ("" for this machine), from
 // dir/target.txt; false when there is none. Remembering an empty name forgets it.
 bool gear_target_remembered(const char *dir, char *name, size_t name_size, char *host, size_t host_size);

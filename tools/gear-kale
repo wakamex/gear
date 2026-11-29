@@ -1,0 +1,44 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["onnxruntime", "numpy", "quickjs", "huggingface_hub"]
+# ///
+"""gear-kale MODELS VOICE: speech in kale-tts-1-nano's VOICE (such as Owen) for gear's hub, which starts it
+once and keeps it. Each line read on standard input is a sentence; for each, it writes the sample count
+as a 4-byte little-endian number, then that many 32-bit float samples at 24 kHz (0 for none, when the
+sentence could not be spoken). The model is downloaded into MODELS/kale-tts-1-nano on first use, at the
+revision below. Installed beside gear as gear-kale; it needs uv."""
+import struct
+import sys
+from pathlib import Path
+
+REPO, REVISION = "KaleComputer/kale-tts-1-nano", "5421c973389b50a0100f91070157a3879e7a3889"
+
+
+def main():
+    models, voice = Path(sys.argv[1]), sys.argv[2]
+    here = models / "kale-tts-1-nano"
+    if not (here / "voices.json").exists():
+        from huggingface_hub import snapshot_download
+        snapshot_download(REPO, revision=REVISION, local_dir=here, ignore_patterns=["pytorch/*", "diagrams/*", "results/*"])
+    sys.path.insert(0, str(here / "python"))
+    import onnxruntime
+    onnxruntime.set_default_logger_severity(3)  # (no warnings about the graph on every start)
+    from kale_tts import KaleTTS
+    import numpy as np
+    tts = KaleTTS(str(here), threads=4)
+    out = sys.stdout.buffer
+    for line in sys.stdin.buffer:
+        text = line.decode("utf-8", "replace").strip()
+        try:
+            audio = np.asarray(tts.speak(text, voice=voice, gap_s=0), dtype="<f4").reshape(-1) if text else np.zeros(0, "<f4")
+        except Exception as e:  # (said in the hub's log; the hub speaks the sentence another way)
+            print(f"gear-kale: {e}", file=sys.stderr)
+            audio = np.zeros(0, "<f4")
+        out.write(struct.pack("<I", len(audio)))
+        out.write(audio.tobytes())
+        out.flush()
+
+
+if __name__ == "__main__":
+    main()

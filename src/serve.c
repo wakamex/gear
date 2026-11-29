@@ -75,6 +75,10 @@ typedef struct {
     SDL_AtomicInt generation;  // advanced by a stop; a synthesis of an older one gives up
     struct pt_context *pocket;
     struct pt_voice *voice;
+    // The voice by name (main thread), and, while it is kale-tts-1-nano's ("owen"), its name there
+    // (synthesis thread) and the gear-kale process that speaks it, started on its first sentence.
+    char voice_name[16], kale_voice[16], models[1200];
+    SDL_Process *kale;
     bool synthesizing;
     // The reply being spoken, at the microphone's 16 kHz, for the echo canceller and the check against
     // the speakers' words: what the phone plays, as far as its reports ('Q') say it has.
@@ -170,6 +174,62 @@ static bool on_chunk(const float *samples, int n, void *user) {
     return SDL_GetAtomicInt(&j->s->generation) == j->generation;
 }
 
+// All `n` bytes from or to a process's pipe, which SDL makes non-blocking: waited for as they come, for
+// up to 30 s without any. False when the pipe ended or failed.
+static bool pipe_io(SDL_IOStream *io, void *data, size_t n, bool write) {
+    Uint64 idle = SDL_GetTicks();
+    for (size_t done = 0; done < n;) {
+        size_t k = write ? SDL_WriteIO(io, (char *)data + done, n - done) : SDL_ReadIO(io, (char *)data + done, n - done);
+        done += k;
+        if (k) { idle = SDL_GetTicks(); continue; }
+        if (SDL_GetIOStatus(io) != SDL_IO_STATUS_NOT_READY || SDL_GetTicks() - idle > 30000) return false;
+        SDL_Delay(1);
+    }
+    return true;
+}
+
+// A sentence in kale-tts-1-nano's voice, through gear-kale (installed beside gear), its speech going
+// out as Pocket's does (on_chunk). False when it could not be spoken, for Pocket to speak it instead.
+// gear-kale started, once: when its voice is chosen, so its first sentence does not wait for it to load.
+static bool kale_start(server *s) {
+    if (!s->kale) {
+        char helper[1200], models[1200];
+        const char *base = SDL_GetBasePath();
+        SDL_snprintf(helper, sizeof helper, "%sgear-kale", base ? base : "");
+        SDL_strlcpy(models, s->models, sizeof models);
+        const char *args[] = { helper, models, s->kale_voice, NULL };
+        SDL_PropertiesID p = SDL_CreateProperties();
+        SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+        SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
+        SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+        SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_INHERITED);
+        s->kale = SDL_CreateProcessWithProperties(p);
+        SDL_DestroyProperties(p);
+        if (!s->kale) { SDL_Log("gear-kale did not start: %s", SDL_GetError()); return false; }
+    }
+    return true;
+}
+
+static bool kale_say(server *s, const char *sentence, job *j) {
+    if (!kale_start(s)) return false;
+    SDL_IOStream *in = SDL_GetProcessInput(s->kale), *out = SDL_GetProcessOutput(s->kale);
+    Uint8 count[4];
+    if (!in || !out || !pipe_io(in, (void *)sentence, SDL_strlen(sentence), true) || !pipe_io(in, "\n", 1, true) || !pipe_io(out, count, 4, false)) {
+        SDL_Log("gear-kale stopped: %s", SDL_GetError());
+        SDL_KillProcess(s->kale, true), SDL_DestroyProcess(s->kale), s->kale = NULL;  // (started again for the next sentence)
+        return false;
+    }
+    Uint32 n = (Uint32)count[0] | (Uint32)count[1] << 8 | (Uint32)count[2] << 16 | (Uint32)count[3] << 24;
+    float piece[4800];
+    for (Uint32 done = 0; done < n;) {
+        int k = (int)SDL_min(n - done, (Uint32)SDL_arraysize(piece));
+        if (!pipe_io(out, piece, (size_t)k * sizeof *piece, false)) { SDL_KillProcess(s->kale, true), SDL_DestroyProcess(s->kale), s->kale = NULL; return done > 0; }
+        on_chunk(piece, k, j);  // (gives up sending once a stop came, the rest still read, to keep in step)
+        done += (Uint32)k;
+    }
+    return n > 0;
+}
+
 // Speech, one reply at a time, as it is made: each chunk goes out as it comes.
 static int synthesize(void *user) {
     server *s = user;
@@ -184,8 +244,13 @@ static int synthesize(void *user) {
         job j = { s, SDL_GetAtomicInt(&s->generation), 0 };
         SDL_UnlockMutex(s->lock);
         if (voice) {
-            struct pt_voice *v = pt_voice_load(s->pocket, voice, 0);
-            if (v) pt_voice_free(s->voice), s->voice = v;
+            // (kale-tts-1-nano's voice by name, "kale:Owen", or a Pocket voice's file)
+            if (!SDL_strncmp(voice, "kale:", 5)) SDL_strlcpy(s->kale_voice, voice + 5, sizeof s->kale_voice), kale_start(s);
+            else {
+                struct pt_voice *v = pt_voice_load(s->pocket, voice, 0);
+                if (v) pt_voice_free(s->voice), s->voice = v;
+                s->kale_voice[0] = 0;
+            }
             SDL_free(voice);
         }
         if (text) {
@@ -210,13 +275,15 @@ static int synthesize(void *user) {
                 }
                 char kept = text[e];
                 text[e] = 0;
-                struct pt_tts_params p;
-                pt_tts_default_params(&p);
-                p.text = text + a;
-                p.voice = s->voice;
-                p.on_chunk = on_chunk;
-                p.user_data = &j;
-                pt_synthesize(s->pocket, &p, NULL);
+                if (!s->kale_voice[0] || !kale_say(s, text + a, &j)) {
+                    struct pt_tts_params p;
+                    pt_tts_default_params(&p);
+                    p.text = text + a;
+                    p.voice = s->voice;
+                    p.on_chunk = on_chunk;
+                    p.user_data = &j;
+                    pt_synthesize(s->pocket, &p, NULL);
+                }
                 text[e] = kept;
                 a = next;
             }
@@ -253,7 +320,9 @@ static void speak_as(server *s, const char *reply, bool as_written) {
     SDL_UnlockMutex(s->lock);
 }
 
-static void speak(server *s, const char *reply) { speak_as(s, reply, false); }
+// (in kale-tts-1-nano's voice without the words taught, which are spellings for Pocket: it has its own
+// pronouncing dictionary)
+static void speak(server *s, const char *reply) { speak_as(s, reply, !SDL_strcmp(s->voice_name, "owen")); }
 
 // What the phone's speaker plays over the next GEAR_FRAME samples of its microphone, by its last report.
 static void phone_played(server *s, float *out) {
@@ -817,9 +886,12 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
     gear_model_path(models, GEAR_MODEL_SAY, path, sizeof path);
     ip.model_path = path;
     if (!(s.pocket = pt_init(&ip))) { SDL_snprintf(error, sizeof error, "Could not load %s: %s", path, pt_last_error()); send_text(&s, 'F', error); return 1; }
-    gear_model voice = gear_voice_remembered(models);
+    gear_model voice = gear_voice_remembered(models);  // (Pocket's, alba for owen, which it speaks when gear-kale cannot)
     gear_model_path(models, voice, path, sizeof path);
     s.voice = pt_voice_load(s.pocket, path, 0);
+    SDL_strlcpy(s.models, models, sizeof s.models);
+    gear_voice_name(models, s.voice_name, sizeof s.voice_name);
+    if (!SDL_strcmp(s.voice_name, "owen")) s.next_voice = SDL_strdup("kale:Owen");  // (started by the synthesis thread)
     // The agent last sent to from here, as the window remembers it.
     char target[128] = "", host[128] = "";
     gear_target_remembered(models, target, sizeof target, host, sizeof host);
@@ -831,7 +903,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
     tab_of(target, target_tab, sizeof target_tab);
     if (!hub) s.clients[0].reader = SDL_CreateThread(read_frames, "gear-serve-in", &s.clients[0]);
     SDL_Thread *speaker = SDL_CreateThread(synthesize, "gear-serve-say", &s);
-    if (!hub) hello(&s, target, target_tab, voice == GEAR_MODEL_VOICE_MARY ? "mary" : "alba");
+    if (!hub) hello(&s, target, target_tab, s.voice_name);
 
     float *audio = SDL_malloc(MAX_AUDIO * sizeof(float));
     int samples = 0;
@@ -862,7 +934,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 if (s.talker < 0) use_voice(&s, i);
                 SDL_strlcpy(c->target, target, sizeof c->target), SDL_strlcpy(c->tab, target_tab, sizeof c->tab);
                 s.only = i;
-                hello(&s, c->target, c->tab, voice == GEAR_MODEL_VOICE_MARY ? "mary" : "alba");
+                hello(&s, c->target, c->tab, s.voice_name);
                 share(&s);  // (what is unseen and muted, as the other clients have it)
                 s.only = -1;
             }
@@ -1122,7 +1194,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                     SDL_strlcpy(target_tab, from->tab, sizeof target_tab);
                     gear_target_remember(models, a.name, "");
                 }
-                hello(&s, from->target, from->tab, voice == GEAR_MODEL_VOICE_MARY ? "mary" : "alba");
+                hello(&s, from->target, from->tab, s.voice_name);
                 s.only = -1;
                 if (!from->background) seen(&s, open_in(from));
                 break;
@@ -1163,14 +1235,16 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 gs_json_free(doc);
                 for (int i = 0; i < CLIENTS; i++)  // (each with its own agent)
                     if (s.clients[i].live)
-                        s.only = i, hello(&s, *s.clients[i].target ? s.clients[i].target : target, *s.clients[i].target ? s.clients[i].tab : target_tab, voice == GEAR_MODEL_VOICE_MARY ? "mary" : "alba");
+                        s.only = i, hello(&s, *s.clients[i].target ? s.clients[i].target : target, *s.clients[i].target ? s.clients[i].tab : target_tab, s.voice_name);
                 s.only = -1;
                 break;
             }
             case 'V':
-                voice = !SDL_strcmp(f->data, "mary") ? GEAR_MODEL_VOICE_MARY : GEAR_MODEL_VOICE_ALBA;
-                gear_voice_remember(models, voice);
-                gear_model_path(models, voice, path, sizeof path);
+                // (alba or mary, Pocket's; or owen, kale-tts-1-nano's, spoken by gear-kale)
+                SDL_strlcpy(s.voice_name, !SDL_strcmp(f->data, "mary") ? "mary" : !SDL_strcmp(f->data, "owen") ? "owen" : "alba", sizeof s.voice_name);
+                gear_voice_name_remember(models, s.voice_name);
+                if (SDL_strcmp(s.voice_name, "owen")) voice = !SDL_strcmp(s.voice_name, "mary") ? GEAR_MODEL_VOICE_MARY : GEAR_MODEL_VOICE_ALBA, gear_model_path(models, voice, path, sizeof path);
+                else SDL_strlcpy(path, "kale:Owen", sizeof path);
                 SDL_LockMutex(s.lock);
                 SDL_free(s.next_voice);
                 s.next_voice = SDL_strdup(path);
@@ -1178,7 +1252,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 SDL_UnlockMutex(s.lock);
                 for (int i = 0; i < CLIENTS; i++)  // (each with its own agent)
                     if (s.clients[i].live)
-                        s.only = i, hello(&s, *s.clients[i].target ? s.clients[i].target : target, *s.clients[i].target ? s.clients[i].tab : target_tab, voice == GEAR_MODEL_VOICE_MARY ? "mary" : "alba");
+                        s.only = i, hello(&s, *s.clients[i].target ? s.clients[i].target : target, *s.clients[i].target ? s.clients[i].tab : target_tab, s.voice_name);
                 s.only = -1;
                 break;
             }
@@ -1243,6 +1317,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
     if (voice_dsp) gs_voice_free(voice_dsp);
     gear_hear_close(hear);
     pt_voice_free(s.voice);
+    if (s.kale) SDL_KillProcess(s.kale, false), SDL_DestroyProcess(s.kale);
     SDL_DestroyAudioStream(s.to16);
     SDL_free(s.reply16);
     pt_free(s.pocket);
