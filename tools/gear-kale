@@ -8,11 +8,21 @@ once and keeps it. Each line read on standard input is a sentence; for each, it 
 as a 4-byte little-endian number, then that many 32-bit float samples at 24 kHz (0 for none, when the
 sentence could not be spoken). The model is downloaded into MODELS/kale-tts-1-nano on first use, at the
 revision below. Installed beside gear as gear-kale; it needs uv."""
+import re
 import struct
 import sys
 from pathlib import Path
 
 REPO, REVISION = "KaleComputer/kale-tts-1-nano", "5421c973389b50a0100f91070157a3879e7a3889"
+
+# A full vowel straight after an "ee" or "ih" sound with no stress of its own, which the model runs into
+# the "ee" as one syllable ("neon" as "nyan", "Ask neon to review it" heard as "Ask Nihan to review it"):
+# given a light stress, the two are said apart.
+GLIDE = re.compile(r"(iː|i|ɪ)(?=(?:ɑː|ɑ|ɔː|ɔ|oʊ|æ|ɛ|ʌ|eɪ|aɪ|aʊ|uː))")
+
+
+def apart(ipa):
+    return GLIDE.sub(r"\1ˌ", ipa)
 
 
 def main():
@@ -31,7 +41,8 @@ def main():
     for line in sys.stdin.buffer:
         text = line.decode("utf-8", "replace").strip()
         try:
-            audio = np.asarray(tts.speak(text, voice=voice, gap_s=0), dtype="<f4").reshape(-1) if text else np.zeros(0, "<f4")
+            parts = [tts.speak_ipa(apart(s["ipa"]), voice=voice) for s in tts.frontend(text, "en-us")] if text else []
+            audio = np.concatenate([np.asarray(p, dtype="<f4").reshape(-1) for p in parts]) if parts else np.zeros(0, "<f4")
         except Exception as e:  # (said in the hub's log; the hub speaks the sentence another way)
             print(f"gear-kale: {e}", file=sys.stderr)
             audio = np.zeros(0, "<f4")
