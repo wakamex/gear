@@ -1833,7 +1833,12 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
         } else {
             // (tucked away, what the character's line said shows in the empty box, when it is news)
             const char *placeholder = small_one && SDL_strcmp(now, "hold to talk") ? now : "type a message";
+            // (on the phone, Enter starts a new line, as in phones' chat apps, and the send button sends)
+#ifdef SDL_PLATFORM_ANDROID
+            gs_ui_textarea_flags(ui, box, "compose", a->typed, sizeof a->typed, placeholder, GS_UI_ENTER_BREAKS);
+#else
             gs_ui_textarea(ui, box, "compose", a->typed, sizeof a->typed, placeholder);
+#endif
             // (a paste that did not fit, said once, rather than cut off unseen; within a character of
             // the end, as a character longer than what is left is not put in)
             static bool said_full;
@@ -2655,11 +2660,6 @@ int main(int argc, char **argv) {
                     if (a.picking && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN) gp_link_send(a.link, 'L', NULL, 0);
                     continue;
                 }
-#ifdef SDL_PLATFORM_ANDROID
-                // On the phone, Enter in the box to type in starts a new line, as in phones' chat apps; the send
-                // button sends. (The on-screen keyboard's Enter comes as a key, like Shift+Enter's new line.)
-                if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && gs_ui_focused(ui, "compose")) e.key.mod |= SDL_KMOD_SHIFT;
-#endif
                 bool taken = gs_ui_event(ui, &e);
                 // With a keyboard, Space held talks as the character held does (a tap stops what is being
                 // said, or in always-on sends now), unless a field has the keyboard; Escape stops a reply.
