@@ -1578,6 +1578,7 @@ static void table_screen(gs_ui *ui, app *a, gs_rect area) {
 static gs_rect follow_area;  // the button to follow what is heard again, when it shows
 static gs_rect newest_area;  // the button to the conversation's newest message, when it shows
 static gs_rect compose_area;  // the box to type in and its send button
+static bool compose_scrolls;  // its text is more than it shows, so a drag on it scrolls it
 static SDL_Window *main_window;  // (for the file dialog)
 static gs_rect grip_area;     // the handle that tucks the character away, which a swipe does not start on
 static gs_rect chat_area;  // where the open conversation's page and the box to type in were, which a swipe does not start on
@@ -1783,6 +1784,7 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
         float send_w = gs_ui_text_width(ui, "send", px) + 24, clip_w = px * 2.2f;
         float small_w = small_one ? px * 2.6f + 8 : 0;
         float h = gs_ui_textarea_height(ui, a->typed, r.w - send_w - 8 - small_w - clip_w - 6, 5) + 12;
+        if (!preview) compose_scrolls = gs_ui_textarea_height(ui, a->typed, r.w - send_w - 8 - small_w - clip_w - 6, 1000) + 12 > h + 1;
         gs_rect box = gs_cut_bottom(&r, h);
         // The files to send with it, above it: each its name, a tap on it taking it off.
         if (!preview && a->attached_count) {
@@ -2612,7 +2614,10 @@ int main(int argc, char **argv) {
                     window_points(win, ui, e.button.x, e.button.y, &press_x, &press_y);
                     down = went_down = true, moved = false;
                     finger.x = press_x, finger.y = press_y, finger.at = SDL_GetTicks(), finger.down = true, finger.moved = finger.held = false;
-                    if (!a.setup && !a.picking && !a.viewing && !gs_rect_contains(chat_area, press_x, press_y) && !gs_rect_contains(grip_area, press_x, press_y)) swipe_down(&sw, press_x, press_y);
+                    // (a swipe starts outside the conversation's page, which scrolls: on the character, or on the bar
+                    // under the page, the box to type in among it unless what is typed scrolls)
+                    bool on_bar = gs_rect_contains(compose_area, press_x, press_y) && !compose_scrolls;
+                    if (!a.setup && !a.picking && !a.viewing && (!gs_rect_contains(chat_area, press_x, press_y) || on_bar) && !gs_rect_contains(grip_area, press_x, press_y)) swipe_down(&sw, press_x, press_y);
                     drag_x = press_x, drag_y = press_y;
                 }
                 if (e.type == SDL_EVENT_MOUSE_WHEEL && a.viewing) {  // (moved by the wheel too, Shift for across)
