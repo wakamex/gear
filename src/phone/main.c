@@ -2656,7 +2656,24 @@ int main(int argc, char **argv) {
             wait = (int)(1000 * (c < 0.14f ? 0.14f - c : 4.1f - c)) + 1;
         }
         int ui_wait = gs_ui_wait_ms(ui);
-        if (ui_wait >= 0 && ui_wait < wait) wait = SDL_max(ui_wait, 1);
+        bool ui_asked = ui_wait >= 0 && ui_wait < wait;
+        if (ui_asked) wait = SDL_max(ui_wait, 1);
+        // (frames drawn each minute and why, to phone-debug.log, for what keeps the screen being drawn)
+        static int frames_drawn, why_lively, why_thinking, why_touched, why_resting, why_ui, why_woken;
+        static Uint64 counted_at;
+        frames_drawn++, why_ui += ui_asked, why_woken += SDL_GetAtomicInt(&woken);
+        if (lively) why_lively++;
+        else if (resting) why_resting++;
+        else if (a.mood == THINKING) why_thinking++;
+        else why_touched++;
+        if (!counted_at) counted_at = SDL_GetTicks();
+        if (SDL_GetTicks() - counted_at >= 60000 && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN) {
+            char line[240];
+            int n = SDL_snprintf(line, sizeof line, "frames in the last minute: %d (lively %d, thinking %d, soon after a touch %d, resting %d; the interface asked for %d; woken by the computer %d)",
+                                 frames_drawn, why_lively, why_thinking, why_touched, why_resting, why_ui, why_woken);
+            gp_link_send(a.link, 'D', line, (uint32_t)n);
+            frames_drawn = why_lively = why_thinking = why_touched = why_resting = why_ui = why_woken = 0, counted_at = SDL_GetTicks();
+        }
         if (SDL_GetAtomicInt(&behind)) wait = speech_left(&a) > 0 || a.saying ? 20 : 5000;  // (frames wake it)
         if (SDL_WaitEventTimeout(&e, wait)) {
             do {
