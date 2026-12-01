@@ -1990,7 +1990,6 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
         if (gs_ui_clicked(ui, pill)) to_newest = true;
         newest_area = pill;
     } else newest_area = (gs_rect){ 0 };
-    gs_ui_wake(ui, 16);
     // The agents to pick from, over everything.
     if (!preview && a->picking) picker(ui, a, area);
 }
@@ -2482,6 +2481,7 @@ int main(int argc, char **argv) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) return 1;
     wake_event = SDL_RegisterEvents(1);
     static app a;
+    a.left = -1;  // (no countdown running)
     char *pref = SDL_GetPrefPath("wakamex", "gear-phone");
     SDL_strlcpy(a.dir, pref ? pref : "", sizeof a.dir);
     SDL_free(pref);
