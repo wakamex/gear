@@ -47,7 +47,24 @@ struct gp_link {
     long long seen;            // the newest message's number come ('K'), told on each connection
     gp_link_heard *heard;      // told of each frame as it comes, on this thread
     void *heard_user;
+#ifndef _WIN32
+    int wake[2];               // a pipe written to when something is to go out, which the thread waits on
+#endif
 };
+
+// The link's thread waits for the computer's bytes, or this, which says something is to go out (or that
+// it is to stop), rather than looking every few milliseconds, which kept a phone's processor awake.
+static void wake_link(gp_link *l) {
+#ifndef _WIN32
+    if (l->wake[1] >= 0) {
+        char one = 1;
+        ssize_t w = write(l->wake[1], &one, 1);
+        (void)w;  // (a full pipe already wakes it)
+    }
+#else
+    (void)l;
+#endif
+}
 
 static void set_state(gp_link *l, gp_link_state state, const char *why) {
     SDL_LockMutex(l->lock);
@@ -209,12 +226,23 @@ static bool session(gp_link *l, char *why, size_t why_size) {
             SDL_snprintf(why, why_size, "gear on the computer stopped%s%s", *err ? ": " : "", err);
             break;
         }
-        int next;
+        int next = 20;
         libssh2_keepalive_send(s, &next);
+#ifndef _WIN32
+        // Waiting: while bytes wait to go out, until the connection takes more (20 ms at most); otherwise
+        // until the computer sends, something is to go out, or the next keepalive is due.
+        struct pollfd p[2] = { { .fd = fd, .events = (short)(POLLIN | (more ? POLLOUT : 0)) }, { .fd = l->wake[0], .events = POLLIN } };
+        poll(p, l->wake[0] >= 0 ? 2 : 1, more ? 20 : SDL_clamp(next, 1, 20) * 1000);
+        if (p[1].revents & POLLIN) {
+            char drain[64];
+            while (read(l->wake[0], drain, sizeof drain) > 0) {}
+        }
+#else
         if (!more) {
             struct pollfd p = { .fd = fd, .events = POLLIN };
             poll(&p, 1, 20);
         }
+#endif
     }
     SDL_free(in);
 failed:
@@ -263,6 +291,10 @@ gp_link *gp_link_open(const gp_link_config *c) {
     l->c.key_pem = l->pem, l->c.key_public = l->pub;
     l->lock = SDL_CreateMutex();
     l->state = GP_CONNECTING, l->seen = c->seen;
+#ifndef _WIN32
+    if (pipe(l->wake) != 0) l->wake[0] = l->wake[1] = -1;
+    else fcntl(l->wake[0], F_SETFL, O_NONBLOCK), fcntl(l->wake[1], F_SETFL, O_NONBLOCK);
+#endif
     l->thread = SDL_CreateThread(run, "gear-link", l);
     return l;
 }
@@ -270,7 +302,11 @@ gp_link *gp_link_open(const gp_link_config *c) {
 void gp_link_close(gp_link *l) {
     if (!l) return;
     SDL_SetAtomicInt(&l->quit, 1);
+    wake_link(l);
     SDL_WaitThread(l->thread, NULL);
+#ifndef _WIN32
+    if (l->wake[0] >= 0) close(l->wake[0]), close(l->wake[1]);
+#endif
     for (frame *f = l->in, *next; f; f = next) next = f->next, SDL_free(f->data), SDL_free(f);
     SDL_free(l->out);
     SDL_DestroyMutex(l->lock);
@@ -308,6 +344,7 @@ void gp_link_send(gp_link *l, char type, const void *data, uint32_t len) {
     if (len) SDL_memcpy(at + 5, data, len);
     l->out_len = need;
     SDL_UnlockMutex(l->lock);
+    wake_link(l);
 }
 
 bool gp_link_take(gp_link *l, char *type, char **data, uint32_t *len) {

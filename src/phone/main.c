@@ -493,8 +493,17 @@ static char tapped[128];   // the conversation of a notification tapped, for the
 static SDL_AtomicInt behind_frames, behind_messages, behind_shown, behind_failed, behind_own, behind_muted;
 static char behind_note[200];  // that, until it reaches the computer
 
+// A frame come: the app's loop, which may be waiting long while nothing moves, is woken for it, once
+// until it has run (an event, posted from the link's thread).
+static SDL_AtomicInt woken;
+static Uint32 wake_event;
+
 static void heard(char type, const char *data, uint32_t len, void *user) {
     (void)user;
+    if (wake_event && SDL_CompareAndSwapAtomicInt(&woken, 0, 1)) {
+        SDL_Event e = { .type = wake_event };
+        SDL_PushEvent(&e);
+    }
     if (SDL_GetAtomicInt(&behind)) SDL_AddAtomicInt(&behind_frames, 1);
     if (!SDL_GetAtomicInt(&behind) || (type != 'R' && type != 'Z')) return;
     SDL_AddAtomicInt(&behind_messages, 1);
@@ -1021,9 +1030,13 @@ static void stop_holding(app *a) {
 
 // The agent's character: a round body that breathes, blinks, listens with rings, thinks with its eyes
 // up and dots going round, and talks with its mouth.
+// Nothing has happened for a while and nothing moves: the character keeps still but for its blink, and
+// the busy dot does not pulse, so the screen is drawn only now and then (battery).
+static bool resting;
+
 static void character(gs_ui *ui, float cx, float cy, float r, mood m, float t, float level) {
     SDL_FColor body = m == LISTENING ? ACCENT : m == SPEAKING ? OK : m == THINKING ? hex(0x8a7a62) : hex(0x9a8a72);
-    float breathe = 1 + 0.025f * SDL_sinf(t * 2.2f);
+    float breathe = resting ? 1 : 1 + 0.025f * SDL_sinf(t * 2.2f);
     if (m == LISTENING) {
         // Rings going out, faster and wider with the voice.
         for (int i = 0; i < 3; i++) {
@@ -1134,7 +1147,7 @@ static int avatar_index(const char *name) {
 static bool avatar(gs_ui *ui, int which, float cx, float cy, float r, mood m, float t, float level) {
     SDL_Texture **f = frames[which];
     if (!f[REST] || !f[BLINK] || !f[SPEAK] || !f[LISTEN]) return false;
-    float breathe = 1 + 0.02f * SDL_sinf(t * 2.2f);
+    float breathe = resting ? 1 : 1 + 0.02f * SDL_sinf(t * 2.2f);
     if (m == LISTENING) {
         for (int i = 0; i < 3; i++) {
             float phase = SDL_fmodf(t * 1.2f + (float)i / 3, 1);
@@ -1230,7 +1243,7 @@ static int agent_of(app *a, const char *who) {
 // Whether an agent is mid-turn (a dot pulsing) or done (a still one), centred on (cx, cy).
 static void turn_dot(gs_ui *ui, float cx, float cy, bool busy) {
     if (busy) {
-        float pulse = 0.5f + 0.5f * SDL_sinf((float)SDL_GetTicks() / 1000.0f * 5.0f);
+        float pulse = resting ? 1 : 0.5f + 0.5f * SDL_sinf((float)SDL_GetTicks() / 1000.0f * 5.0f);
         gs_ui_circle(ui, cx, cy, px * 0.3f, (SDL_FColor){ ACCENT.r, ACCENT.g, ACCENT.b, 0.25f + 0.35f * pulse });
         gs_ui_circle(ui, cx, cy, px * 0.18f, ACCENT);
     } else gs_ui_circle(ui, cx, cy, px * 0.18f, OK);
@@ -2467,6 +2480,7 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
     SDL_SetHint(SDL_HINT_ANDROID_TEXT_INPUT_IMAGES, "1");  // (an image from the keyboard comes as a dropped file)
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) return 1;
+    wake_event = SDL_RegisterEvents(1);
     static app a;
     char *pref = SDL_GetPrefPath("wakamex", "gear-phone");
     SDL_strlcpy(a.dir, pref ? pref : "", sizeof a.dir);
@@ -2628,8 +2642,22 @@ int main(int argc, char **argv) {
     float drag_x = 0, drag_y = 0;  // where the finger or mouse was, for dragging a table at full size
     for (bool running = true; running;) {
         SDL_Event e;
-        int wait = a.holding || a.mood != IDLE || sw.settling || sw.axis ? 5 : 30;
-        if (SDL_GetAtomicInt(&behind)) wait = speech_left(&a) > 0 || a.saying ? 20 : 500;
+        // How long to wait for what comes next: drawn often only while something moves fast (talking,
+        // speaking, listening, a swipe, a countdown, speech playing, the interface's own scrolling and
+        // caret); ten times a second while it thinks or soon after a touch; and otherwise only to blink,
+        // woken by any frame from the computer.
+        SDL_SetAtomicInt(&woken, 0);
+        bool lively = a.holding || a.pressing || a.mood == LISTENING || a.mood == SPEAKING || sw.settling || sw.axis || a.left >= 0 || speech_left(&a) > 0 ||
+                      (a.always && a.mic);
+        resting = !lively && a.mood != THINKING && SDL_GetTicks() - input_at > 30000;
+        int wait = lively ? (a.holding || a.mood != IDLE || sw.settling || sw.axis ? 5 : 30) : resting ? 1000 : 100;
+        if (resting) {  // (to the next blink's start or end: 0.14 s every 4.1 s of the character's clock)
+            float c = SDL_fmodf((float)(SDL_GetTicks() - start) / 1000.0f, 4.1f);
+            wait = (int)(1000 * (c < 0.14f ? 0.14f - c : 4.1f - c)) + 1;
+        }
+        int ui_wait = gs_ui_wait_ms(ui);
+        if (ui_wait >= 0 && ui_wait < wait) wait = SDL_max(ui_wait, 1);
+        if (SDL_GetAtomicInt(&behind)) wait = speech_left(&a) > 0 || a.saying ? 20 : 5000;  // (frames wake it)
         if (SDL_WaitEventTimeout(&e, wait)) {
             do {
                 if (e.type == SDL_EVENT_QUIT) running = false;
