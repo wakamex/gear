@@ -487,9 +487,17 @@ static SDL_AtomicInt behind;
 static char who_now[128];  // the conversation sent to now, for a reply's notification
 static char tapped[128];   // the conversation of a notification tapped, for the app to open
 
+// While behind other apps, what came and what was notified, said in phone-debug.log on coming back: the
+// frames come, the messages, the notifications shown and failed, and those left out as the user's own or
+// Panetone's, or as of a muted conversation.
+static SDL_AtomicInt behind_frames, behind_messages, behind_shown, behind_failed, behind_own, behind_muted;
+static char behind_note[200];  // that, until it reaches the computer
+
 static void heard(char type, const char *data, uint32_t len, void *user) {
     (void)user;
+    if (SDL_GetAtomicInt(&behind)) SDL_AddAtomicInt(&behind_frames, 1);
     if (!SDL_GetAtomicInt(&behind) || (type != 'R' && type != 'Z')) return;
+    SDL_AddAtomicInt(&behind_messages, 1);
     char title[160], body[300];
     if (type == 'R') {
         SDL_LockMutex(who_lock);
@@ -504,7 +512,7 @@ static void heard(char type, const char *data, uint32_t len, void *user) {
         SDL_strlcpy(title, gs_json_str(gs_json_get(o, "who"), "gear"), sizeof title);
         SDL_strlcpy(body, gs_json_str(gs_json_get(o, "text"), ""), sizeof body);
         gs_json_free(doc);
-        if (!shown) return;
+        if (!shown) { SDL_AddAtomicInt(&behind_own, 1); return; }
     }
     // (none for a muted conversation: a line of muted_now)
     bool quiet = false;
@@ -512,8 +520,8 @@ static void heard(char type, const char *data, uint32_t len, void *user) {
     SDL_LockMutex(who_lock);
     for (const char *x = muted_now; *x && !quiet; x = SDL_strchr(x, '\n') + 1) quiet = !SDL_strncmp(x, title, n) && x[n] == '\n';
     SDL_UnlockMutex(who_lock);
-    if (quiet) return;
-    gs_notify_show(title, title, body);  // (one for each conversation, its newest message)
+    if (quiet) { SDL_AddAtomicInt(&behind_muted, 1); return; }
+    SDL_AddAtomicInt(gs_notify_show(title, title, body) ? &behind_shown : &behind_failed, 1);  // (one for each conversation, its newest message)
 }
 
 static void notification_clicked(const char *tag) {
@@ -2559,6 +2567,10 @@ int main(int argc, char **argv) {
     SDL_SetBooleanProperty(p, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
     SDL_Window *win = SDL_CreateWindowWithProperties(p);
     main_window = win, picked_lock = SDL_CreateMutex();
+#ifndef SDL_PLATFORM_ANDROID
+    // (a window that opens without the keyboard, as after an update in the background, is away until it gets it)
+    away = win && !(SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
+#endif
     SDL_Renderer *ren = SDL_CreateRenderer(win, NULL);
     SDL_SetRenderVSync(ren, 1);
     gs_fontset *fonts = gs_fontset_system();
@@ -2637,6 +2649,9 @@ int main(int argc, char **argv) {
 #endif
                 if (e.type == SDL_EVENT_WILL_ENTER_FOREGROUND) {
                     SDL_SetAtomicInt(&behind, 0);
+                    SDL_snprintf(behind_note, sizeof behind_note, "while behind: %d frames, %d messages, %d notified, %d failed to notify, %d the user's or Panetone's, %d muted",
+                                 SDL_SetAtomicInt(&behind_frames, 0), SDL_SetAtomicInt(&behind_messages, 0), SDL_SetAtomicInt(&behind_shown, 0),
+                                 SDL_SetAtomicInt(&behind_failed, 0), SDL_SetAtomicInt(&behind_own, 0), SDL_SetAtomicInt(&behind_muted, 0));
                     if (a.link) gp_link_set_background(a.link, false);
                 }
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
@@ -2744,6 +2759,8 @@ int main(int argc, char **argv) {
         SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, a.setup || a.picking || a.teaching ? "1" : "0");
         // The computer's key, pinned once it is first seen.
         char seen[128];
+        if (behind_note[0] && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN && a.session)  // (once greeted: what is sent before is dropped)
+            gp_link_send(a.link, 'D', behind_note, (uint32_t)SDL_strlen(behind_note)), behind_note[0] = 0;
         if (a.link && !a.host_key[0] && gp_link_status(a.link, NULL, 0) == GP_OPEN && gp_link_host_key(a.link, seen, sizeof seen))
             SDL_strlcpy(a.host_key, seen, sizeof a.host_key), save_settings(&a);
 
