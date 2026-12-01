@@ -2668,9 +2668,9 @@ int main(int argc, char **argv) {
         else why_touched++;
         if (!counted_at) counted_at = SDL_GetTicks();
         if (SDL_GetTicks() - counted_at >= 60000 && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN) {
-            char line[240];
-            int n = SDL_snprintf(line, sizeof line, "frames in the last minute: %d (lively %d, thinking %d, soon after a touch %d, resting %d; the interface asked for %d; woken by the computer %d)",
-                                 frames_drawn, why_lively, why_thinking, why_touched, why_resting, why_ui, why_woken);
+            char line[400];
+            int n = SDL_snprintf(line, sizeof line, "frames in the last minute: %d (lively %d, thinking %d, soon after a touch %d, resting %d; the interface asked for %d; woken by the computer %d); now holding %d pressing %d mood %d swipe %d/%d countdown %.1f speech left %.2f mic %d, interface wait %d",
+                                 frames_drawn, why_lively, why_thinking, why_touched, why_resting, why_ui, why_woken, a.holding, a.pressing, (int)a.mood, sw.settling, sw.axis, a.left, speech_left(&a), a.always && a.mic, ui_wait);
             gp_link_send(a.link, 'D', line, (uint32_t)n);
             frames_drawn = why_lively = why_thinking = why_touched = why_resting = why_ui = why_woken = 0, counted_at = SDL_GetTicks();
         }
