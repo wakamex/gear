@@ -52,6 +52,7 @@ typedef struct {
     char *files;         // the files it sent ('F') for its next message, a line each, or NULL
     char *upload;        // the pieces of a large file come so far ('P'): its name, a zero byte, its bytes
     size_t upload_len;
+    bool all;            // it shows every conversation together ("all" in its list): every reply is seen there
 } client;
 
 typedef struct {
@@ -690,10 +691,11 @@ static int *unseen_of(const char *who) {
 // The conversation a client has open: its agent's route, or the hub's when it chose none.
 static const char *open_in(const client *c) { return conversation_of(*c->tab ? c->tab : target_tab); }
 
-// Whether a client in front of the user has `who` open, which sees its replies as they come.
+// Whether a client in front of the user has `who` open, or every conversation together, which sees its
+// replies as they come.
 static bool in_view(server *s, const char *who) {
     for (int i = 0; i < CLIENTS; i++)
-        if (s->clients[i].live && !s->clients[i].background && !SDL_strcmp(open_in(&s->clients[i]), who)) return true;
+        if (s->clients[i].live && !s->clients[i].background && (s->clients[i].all || !SDL_strcmp(open_in(&s->clients[i]), who))) return true;
     return false;
 }
 
@@ -1049,9 +1051,10 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 SDL_UnlockMutex(s.lock);
                 if (!from->background) seen(&s, open_in(from));  // (in front again: what it has open is seen)
                 break;
-            case 'G': {  // what is seen and muted: {"seen": WHO}, or {"muted": WHO, "on": true or false}
+            case 'G': {  // what is seen and muted: {"seen": WHO}, {"muted": WHO, "on": true or false}, or {"all": true or false}
                 gs_json *doc = gs_json_parse(f->data, f->len);
                 gs_jv o = doc ? gs_json_root(doc) : NULL;
+                if (o && gs_json_get(o, "all")) from->all = gs_json_bool(gs_json_get(o, "all"), false);
                 const char *who = o ? gs_json_str(gs_json_get(o, "seen"), NULL) : NULL;
                 if (who && *who) seen(&s, who);
                 if (o && (who = gs_json_str(gs_json_get(o, "muted"), NULL)) && *who) mute(&s, who, gs_json_bool(gs_json_get(o, "on"), true));

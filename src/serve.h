@@ -29,7 +29,8 @@
 //       (pauses, then the countdown) and sends them itself, and 'E' is not used
 //   'N' always-on: send what has been said now, without waiting for the countdown
 //   'G' what is seen and muted: {"seen": WHO}, the conversation opened, its replies seen; or
-//       {"muted": WHO, "on": true or false}; answered, to every client, with 'U'
+//       {"muted": WHO, "on": true or false}, answered, to every client, with 'U'; or {"all": true or
+//       false}, every conversation shown together or no longer, whose replies are seen while it is
 //   'B' the phone's app is behind other apps ("1") or in front ("0"): behind, new replies come as text
 //       alone, and what is being spoken goes on
 //   'Q' always-on, the phone's playback, before each 'A': "1 SECONDS" while it plays the reply, that

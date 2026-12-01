@@ -411,11 +411,21 @@ static bool unseen_conversation(app *a, bool newest, char *out, size_t size) {
     return best >= 0;
 }
 
+static void tell_all(app *a) {
+    if (!a->link || gp_link_status(a->link, NULL, 0) != GP_OPEN) return;
+    const char *json = is_all(a->open) ? "{\"all\":true}" : "{\"all\":false}";
+    gp_link_send(a->link, 'G', json, (uint32_t)SDL_strlen(json));
+}
+
 // Shows the conversation `who`, its replies seen and its notification taken back, and sends to its
 // agent from now on (asked of the computer when connected, and again on connecting).
 static void open_conversation(app *a, const char *who) {
+    bool was_all = is_all(a->open);
     SDL_strlcpy(a->open, who, sizeof a->open);
-    if (is_all(who)) { save_settings(a); return; }  // (not an agent's: nothing to tell the computer, nothing seen)
+    // (every conversation together: the computer counts the replies coming meanwhile as seen; none is
+    // seen by opening it, nor is anything else told)
+    if (is_all(who) != was_all) tell_all(a);
+    if (is_all(who)) { save_settings(a); return; }
     int *n = unread_of(a, who, false);
     if (n && *n) *n = 0, save_unread(a);
     gs_notify_close(who);
@@ -640,7 +650,7 @@ static void take_frames(app *a) {
         case 'H': {
             // (a new connection's greeting: what was told on the one before, the conversation open and
             // always-on, is told again, since a computer started again has none of it)
-            if (gp_link_session(a->link) != a->session) a->session = gp_link_session(a->link), a->asked[0] = 0, a->always_sent = false;
+            if (gp_link_session(a->link) != a->session) a->session = gp_link_session(a->link), a->asked[0] = 0, a->always_sent = false, tell_all(a);
             gs_json *doc = gs_json_parse(data, len);
             if (doc) {
                 SDL_strlcpy(a->target, gs_json_str(gs_json_get(gs_json_root(doc), "target"), ""), sizeof a->target);
