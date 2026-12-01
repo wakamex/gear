@@ -53,6 +53,7 @@ typedef struct {
     char *upload;        // the pieces of a large file come so far ('P'): its name, a zero byte, its bytes
     size_t upload_len;
     bool all;            // it shows every conversation together ("all" in its list): every reply is seen there
+    bool away;           // its window is minimized or not the one in use (the desktop): nothing is seen on it
 } client;
 
 typedef struct {
@@ -695,7 +696,7 @@ static const char *open_in(const client *c) { return conversation_of(*c->tab ? c
 // replies as they come.
 static bool in_view(server *s, const char *who) {
     for (int i = 0; i < CLIENTS; i++)
-        if (s->clients[i].live && !s->clients[i].background && (s->clients[i].all || !SDL_strcmp(open_in(&s->clients[i]), who))) return true;
+        if (s->clients[i].live && !s->clients[i].background && !s->clients[i].away && (s->clients[i].all || !SDL_strcmp(open_in(&s->clients[i]), who))) return true;
     return false;
 }
 
@@ -1055,6 +1056,10 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 gs_json *doc = gs_json_parse(f->data, f->len);
                 gs_jv o = doc ? gs_json_root(doc) : NULL;
                 if (o && gs_json_get(o, "all")) from->all = gs_json_bool(gs_json_get(o, "all"), false);
+                if (o && gs_json_get(o, "away")) {  // (back at it: what it has open is seen)
+                    from->away = gs_json_bool(gs_json_get(o, "away"), false);
+                    if (!from->away && !from->background && !from->all) seen(&s, open_in(from));
+                }
                 const char *who = o ? gs_json_str(gs_json_get(o, "seen"), NULL) : NULL;
                 if (who && *who) seen(&s, who);
                 if (o && (who = gs_json_str(gs_json_get(o, "muted"), NULL)) && *who) mute(&s, who, gs_json_bool(gs_json_get(o, "on"), true));

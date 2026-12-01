@@ -411,6 +411,15 @@ static bool unseen_conversation(app *a, bool newest, char *out, size_t size) {
     return best >= 0;
 }
 
+// The desktop's window minimized or not the one in use: replies are not seen on it meanwhile, so they stay
+// unseen, and notify, on the phone (told to the computer as 'G' {"away"}).
+static bool away;
+static void tell_away(app *a) {
+    if (!a->link || gp_link_status(a->link, NULL, 0) != GP_OPEN) return;
+    const char *json = away ? "{\"away\":true}" : "{\"away\":false}";
+    gp_link_send(a->link, 'G', json, (uint32_t)SDL_strlen(json));
+}
+
 static void tell_all(app *a) {
     if (!a->link || gp_link_status(a->link, NULL, 0) != GP_OPEN) return;
     const char *json = is_all(a->open) ? "{\"all\":true}" : "{\"all\":false}";
@@ -650,7 +659,7 @@ static void take_frames(app *a) {
         case 'H': {
             // (a new connection's greeting: what was told on the one before, the conversation open and
             // always-on, is told again, since a computer started again has none of it)
-            if (gp_link_session(a->link) != a->session) a->session = gp_link_session(a->link), a->asked[0] = 0, a->always_sent = false, tell_all(a);
+            if (gp_link_session(a->link) != a->session) a->session = gp_link_session(a->link), a->asked[0] = 0, a->always_sent = false, tell_all(a), tell_away(a);
             gs_json *doc = gs_json_parse(data, len);
             if (doc) {
                 SDL_strlcpy(a->target, gs_json_str(gs_json_get(gs_json_root(doc), "target"), ""), sizeof a->target);
@@ -811,13 +820,17 @@ static void take_frames(app *a) {
             gs_json *doc = gs_json_parse(data, len);
             gs_jv o = doc ? gs_json_root(doc) : NULL;
             if (o) {
-                for (int i = 0; i < a->unread_count; i++) a->unread[i].n = 0;
+                int had[CONVERSATIONS];
+                for (int i = 0; i < a->unread_count; i++) had[i] = a->unread[i].n, a->unread[i].n = 0;
+                int before = a->unread_count;
                 for (gs_jv x = gs_json_first(gs_json_get(o, "unseen")); x; x = gs_json_next(x)) {
                     int *n = unread_of(a, gs_json_key(x), true);
                     if (n) *n = (int)gs_json_num(x, 0);
                 }
-                for (int i = 0; i < a->unread_count; i++)
-                    if (!a->unread[i].n) gs_notify_close(a->unread[i].who);  // (seen on another client)
+                // (a conversation's notification taken back once its replies were seen on another client:
+                // only where some were unseen, not each that had none, whose new reply's notification it was)
+                for (int i = 0; i < before; i++)
+                    if (had[i] && !a->unread[i].n) gs_notify_close(a->unread[i].who);
                 save_unread(a), trim_unread(a);
                 a->muted_count = 0;
                 for (gs_jv x = gs_json_first(gs_json_get(o, "muted")); x && a->muted_count < CONVERSATIONS; x = gs_json_next(x))
@@ -2616,6 +2629,12 @@ int main(int argc, char **argv) {
                     a.to_read_count = 0;  // (what came while in front and was not read yet is not read later)
                     if (a.link) gp_link_set_background(a.link, true);
                 }
+#ifndef SDL_PLATFORM_ANDROID
+                if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_MINIMIZED || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_RESTORED) {
+                    bool now = e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_MINIMIZED;
+                    if (now != away) away = now, tell_away(&a);
+                }
+#endif
                 if (e.type == SDL_EVENT_WILL_ENTER_FOREGROUND) {
                     SDL_SetAtomicInt(&behind, 0);
                     if (a.link) gp_link_set_background(a.link, false);
