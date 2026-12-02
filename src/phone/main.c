@@ -1095,10 +1095,10 @@ static void character(gs_ui *ui, float cx, float cy, float r, mood m, float t, f
 
 // ---- The characters ----
 
-// Four drawn characters (assets/avatars, generated with Codex's image tool), each four frames of the
-// same size and place: at rest, blinking, speaking and listening; and four of thinking.
-static const char *const avatars[] = { "tomato", "fox", "girl", "robot" };
-enum { AVATARS = 4, REST = 0, BLINK, SPEAK, LISTEN };
+// Twelve drawn characters (assets/avatars, generated with Codex's and Gemini's image tools), each four
+// frames of the same size and place: at rest, blinking, speaking and listening; and four of thinking.
+static const char *const avatars[] = { "tomato", "fox", "girl", "robot", "mallow", "shroomy", "steep", "nori", "sunday", "tansy", "zuri", "ruffle" };
+enum { AVATARS = 12, REST = 0, BLINK, SPEAK, LISTEN };
 static SDL_Texture *frames[AVATARS][4];
 static SDL_Texture *thinking[AVATARS][4];  // a character's four thinking frames, where it has them
 // The agent harnesses' logos (assets/harness), beside a room member's messages.
@@ -2253,13 +2253,14 @@ static void setup_screen(gs_ui *ui, app *a, gs_rect area) {
     gs_cut_right(&two, 8);
     gs_ui_field(ui, two, "user", a->user, sizeof a->user, "user");
     gs_ui_field(ui, port, "port", a->port, sizeof a->port, "22");
-    // The character: the four side by side, a tap choosing one.
+    // The character: six to a row, a tap choosing one.
     gs_cut_top(&r, 14);
     gs_ui_text(ui, gs_cut_top(&r, small * 1.6f), "character", small, DIM, -1);
-    float cell = SDL_min(r.w / AVATARS, 96);
-    gs_rect choices = gs_cut_top(&r, cell);
+    enum { PER_ROW = 6 };
+    float cell = SDL_min(r.w / PER_ROW, 96);
+    gs_rect choices = gs_cut_top(&r, cell * ((AVATARS + PER_ROW - 1) / PER_ROW));
     for (int i = 0; i < AVATARS; i++) {
-        gs_rect c = { choices.x + (float)i * cell, choices.y, cell, cell };
+        gs_rect c = { choices.x + (float)(i % PER_ROW) * cell, choices.y + (float)(i / PER_ROW) * cell, cell, cell };
         bool chosen = !SDL_strcmp(a->avatar, avatars[i]);
         if (chosen || gs_ui_hovered(ui, c)) gs_ui_round(ui, gs_inset(c, 2), 10, chosen ? RAISED : PANEL);
         if (chosen) gs_ui_outline(ui, gs_inset(c, 2), 10, 1, ACCENT);
