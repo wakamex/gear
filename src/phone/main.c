@@ -1106,11 +1106,12 @@ static void character(gs_ui *ui, float cx, float cy, float r, mood m, float t, f
 
 // ---- The characters ----
 
-// Twelve drawn characters (assets/avatars, generated with Codex's and Gemini's image tools), each four
+// The drawn characters (assets/avatars, named in characters.h), each four
 // frames of the same size and place: at rest, blinking, speaking and listening; and four of thinking.
-enum { REST = 0, BLINK, SPEAK, LISTEN };
-static SDL_Texture *frames[AVATARS][4];
-static SDL_Texture *thinking[AVATARS][4];  // a character's four thinking frames, where it has them
+// (frame 4 to 7 are the thinking ones, THINK + 0 to 3)
+enum { REST = 0, BLINK, SPEAK, LISTEN, THINK, FRAMES = 8 };
+static SDL_Texture *frames[AVATARS][FRAMES];
+static bool tried[AVATARS][FRAMES];
 // The agent harnesses' logos (assets/harness), beside a room member's messages.
 // (and "muted", the struck-through bell beside a muted conversation, kept with them)
 static const char *const harnesses[] = { "claude", "codex", "gemini", "agy", "opencode", "devin", "zcode", "muse", "endchat", "muted" };
@@ -1123,37 +1124,29 @@ static SDL_Texture *logo_of(const char *harness) {
     return NULL;
 }
 
-// A character's frames are loaded the first time it is shown (frames_of), not all on starting: with
-// dozens of characters, every frame at once would take some 200 MB of a phone's graphics memory.
+// Each frame of a character is loaded the first time it is drawn (frame_of), not all on starting: with
+// dozens of characters, every frame at once would take some 200 MB of a phone's graphics memory, and
+// the settings' grid of characters, which draws only their resting frames, would wait for all of them.
 static SDL_Renderer *avatar_ren;
-static bool avatar_loaded[AVATARS];
 
-static SDL_Texture *load_frame(const char *name, const char *state) {
-    char path[1100];
-    // (in a folder beside the program, or beside it, as an update to the desktop's app puts them)
-    SDL_snprintf(path, sizeof path, "%savatars/%s-%s.png", SDL_GetBasePath(), name, state);
-    SDL_Surface *img = SDL_LoadPNG(path);
-    if (!img) SDL_snprintf(path, sizeof path, "%s%s-%s.png", SDL_GetBasePath(), name, state), img = SDL_LoadPNG(path);
-    if (!img) return NULL;
-    SDL_Texture *t = SDL_CreateTextureFromSurface(avatar_ren, img);
-    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
-    SDL_DestroySurface(img);
-    return t;
-}
-
-static void need_avatar(int i) {
-    if (i < 0 || i >= AVATARS || avatar_loaded[i] || !avatar_ren) return;
-    static const char *const states[] = { "rest", "blink", "speak", "listen" };
-    for (int k = 0; k < 4; k++) {
-        char think[16];
-        SDL_snprintf(think, sizeof think, "think%d", k + 1);
-        frames[i][k] = load_frame(avatars[i], states[k]);
-        thinking[i][k] = load_frame(avatars[i], think);  // (where it has them)
+static SDL_Texture *frame_of(int i, int k) {
+    if (i < 0 || i >= AVATARS || !avatar_ren) return NULL;
+    if (!tried[i][k]) {
+        tried[i][k] = true;
+        static const char *const states[] = { "rest", "blink", "speak", "listen", "think1", "think2", "think3", "think4" };
+        char path[1100];
+        // (in a folder beside the program, or beside it, as an update to the desktop's app puts them)
+        SDL_snprintf(path, sizeof path, "%savatars/%s-%s.png", SDL_GetBasePath(), avatars[i], states[k]);
+        SDL_Surface *img = SDL_LoadPNG(path);
+        if (!img) SDL_snprintf(path, sizeof path, "%s%s-%s.png", SDL_GetBasePath(), avatars[i], states[k]), img = SDL_LoadPNG(path);
+        if (img) {
+            frames[i][k] = SDL_CreateTextureFromSurface(avatar_ren, img);
+            SDL_SetTextureScaleMode(frames[i][k], SDL_SCALEMODE_LINEAR);
+            SDL_DestroySurface(img);
+        }
     }
-    avatar_loaded[i] = true;
+    return frames[i][k];
 }
-
-static SDL_Texture **frames_of(int i) { need_avatar(i); return frames[i]; }
 
 static void load_avatars(SDL_Renderer *ren) {
     avatar_ren = ren;
@@ -1192,8 +1185,7 @@ static int character_of(const app *a, const char *who) {
 // dots round it while thinking, and breathing all the time. False when its frames are not there, for
 // the drawn face instead.
 static bool avatar(gs_ui *ui, int which, float cx, float cy, float r, mood m, float t, float level) {
-    SDL_Texture **f = frames_of(which);
-    if (!f[REST] || !f[BLINK] || !f[SPEAK] || !f[LISTEN]) return false;
+    if (!frame_of(which, REST) || !frame_of(which, BLINK) || !frame_of(which, SPEAK) || !frame_of(which, LISTEN)) return false;
     float breathe = resting ? 1 : 1 + 0.02f * SDL_sinf(t * 2.2f);
     if (m == LISTENING) {
         for (int i = 0; i < 3; i++) {
@@ -1212,12 +1204,11 @@ static bool avatar(gs_ui *ui, int which, float cx, float cy, float r, mood m, fl
     else if (blinking) k = BLINK;
     float bob = m == THINKING ? r * 0.03f * SDL_sinf(t * 3) : 0, size = 2 * r * breathe;
     // Thinking, with its frames: looking up one way and the other, eyes closed, about to speak, in turn.
-    SDL_Texture **th = thinking[which];
-    bool poses = th[0] && th[1] && th[2] && th[3];
-    SDL_Texture *shown = f[k];
+    bool poses = frame_of(which, THINK) && frame_of(which, THINK + 1) && frame_of(which, THINK + 2) && frame_of(which, THINK + 3);
+    SDL_Texture *shown = frame_of(which, k);
     if (m == THINKING && poses) {
         static const int order[] = { 0, 1, 0, 1, 2, 2, 3, 0 };
-        shown = th[order[(int)(t / 0.5f) % 8]];
+        shown = frame_of(which, THINK + order[(int)(t / 0.5f) % 8]);
     }
     gs_ui_texture(ui, (gs_rect){ cx - size / 2, cy - size / 2 + bob, size, size }, shown, NULL);
     if (m == THINKING && !poses)
@@ -1410,7 +1401,7 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
             // (each agent with its own character: that character, at the row's left)
             if (each_agent(a)) {
                 gs_rect face = gs_cut_left(&row, row.h);
-                SDL_Texture *f = frames_of(character_of(a, c->who))[REST];
+                SDL_Texture *f = frame_of(character_of(a, c->who), REST);
                 if (f) gs_ui_texture(ui, face, f, NULL);
                 gs_cut_left(&row, 8);
             }
@@ -1518,7 +1509,7 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
     // (in a room, the logo of the member's agent's harness, or the chosen character)
     SDL_Texture *logo = e->mine ? NULL : logo_of(e->harness);
     if (logo) gs_ui_texture(ui, (gs_rect){ x, at.y + 2, mark, mark }, logo, NULL);
-    else if (!e->mine && frames_of(which)[REST]) gs_ui_texture(ui, (gs_rect){ x, at.y + 2, mark, mark }, frames_of(which)[REST], NULL);
+    else if (!e->mine && frame_of(which, REST)) gs_ui_texture(ui, (gs_rect){ x, at.y + 2, mark, mark }, frame_of(which, REST), NULL);
     else {
         gs_ui_circle(ui, x + mark / 2, at.y + 2 + mark / 2, mark / 2, RAISED);
         gs_ui_text(ui, (gs_rect){ x, at.y + 2, mark, mark }, "you", small * 0.6f, DIM, 0);
@@ -2314,8 +2305,8 @@ static void setup_screen(gs_ui *ui, app *a, gs_rect area) {
         if (i < 0) {  // (four of them, small, for every agent its own)
             gs_rect in = gs_inset(c, 6);
             for (int q = 0; q < 4; q++)
-                if (frames_of(q * 3)[REST]) gs_ui_texture(ui, (gs_rect){ in.x + (q % 2) * in.w / 2, in.y + (q / 2) * in.h / 2, in.w / 2, in.h / 2 }, frames_of(q * 3)[REST], NULL);
-        } else if (frames_of(i)[REST]) gs_ui_texture(ui, gs_inset(c, 8), frames_of(i)[REST], NULL);
+                if (frame_of(q * 3, REST)) gs_ui_texture(ui, (gs_rect){ in.x + (q % 2) * in.w / 2, in.y + (q / 2) * in.h / 2, in.w / 2, in.h / 2 }, frame_of(q * 3, REST), NULL);
+        } else if (frame_of(i, REST)) gs_ui_texture(ui, gs_inset(c, 8), frame_of(i, REST), NULL);
         else gs_ui_text(ui, c, avatars[i], small, TEXT, 0);
         if (gs_ui_clicked(ui, c)) SDL_strlcpy(a->avatar, name, sizeof a->avatar), save_settings(a);
     }
