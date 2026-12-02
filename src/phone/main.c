@@ -157,7 +157,7 @@ static void load_settings(app *a) {
     settings_path(a, path, sizeof path, "settings.txt");
     char *text = SDL_LoadFile(path, NULL);
     SDL_strlcpy(a->port, "22", sizeof a->port);
-    SDL_strlcpy(a->avatar, "tomato", sizeof a->avatar);
+    SDL_strlcpy(a->avatar, "each", sizeof a->avatar);
     a->volume = 1;
     char *save = NULL;
     for (char *line = text ? SDL_strtok_r(text, "\n", &save) : NULL; line; line = SDL_strtok_r(NULL, "\n", &save)) {
@@ -1156,6 +1156,16 @@ static int avatar_index(const char *name) {
     return 0;
 }
 
+// The character a conversation is shown with: with "each" chosen in the settings, its own, picked from its
+// name (FNV-1a), the same on every device; otherwise the one chosen.
+static bool each_agent(const app *a) { return !SDL_strcmp(a->avatar, "each"); }
+static int character_of(const app *a, const char *who) {
+    if (!each_agent(a)) return avatar_index(a->avatar);
+    Uint32 h = 2166136261u;
+    for (const char *c = who; *c; c++) h = (h ^ (Uint8)*c) * 16777619u;
+    return (int)(h % AVATARS);
+}
+
 // The chosen character in its frame for the mood: listening while it listens, the mouth opening and
 // closing while it speaks, blinking every few seconds otherwise; rings out from it while listening,
 // dots round it while thinking, and breathing all the time. False when its frames are not there, for
@@ -1376,6 +1386,13 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
                 gs_ui_text(ui, badge, count_text, small, is_muted(a, c->who) ? DIM : BACKGROUND, 0);
                 row.w -= w + 8;
             }
+            // (each agent with its own character: that character, at the row's left)
+            if (each_agent(a)) {
+                gs_rect face = gs_cut_left(&row, row.h);
+                SDL_Texture *f = frames[character_of(a, c->who)][REST];
+                if (f) gs_ui_texture(ui, face, f, NULL);
+                gs_cut_left(&row, 8);
+            }
             gs_rect top = gs_cut_top(&row, px * 1.4f);
             // Whether its agent is mid-turn (a dot pulsing) or done (a still one); none without an agent.
             gs_rect mark = gs_cut_left(&top, px);
@@ -1476,7 +1493,7 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
     gs_ui_fill(ui, (gs_rect){ at.x, at.y, 3, h - 4 }, e->mine ? BORDER : ACCENT);
     if (!e->mine) gs_ui_fill(ui, (gs_rect){ at.x + 3, at.y, at.w - 3, h - 4 }, (SDL_FColor){ 0.77f, 0.53f, 0.17f, 0.06f });
     float mark = head - 4, x = at.x + pad;
-    int which = avatar_index(a->avatar);
+    int which = character_of(a, e->who);
     // (in a room, the logo of the member's agent's harness, or the chosen character)
     SDL_Texture *logo = e->mine ? NULL : logo_of(e->harness);
     if (logo) gs_ui_texture(ui, (gs_rect){ x, at.y + 2, mark, mark }, logo, NULL);
@@ -1877,7 +1894,7 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
             gs_cut_left(&box, 8);
             float cy = box.y + box.h - px * 1.3f - 2, cx = spot.x + spot.w / 2, radius = px * 1.05f;
             gs_ui_opacity(ui, SDL_clamp(1 - full * 2, 0, 1));
-            if (!avatar(ui, avatar_index(a->avatar), cx, cy, radius * 1.25f, shown, t, a->level)) character(ui, cx, cy, radius, shown, t, a->level);
+            if (!avatar(ui, character_of(a, key), cx, cy, radius * 1.25f, shown, t, a->level)) character(ui, cx, cy, radius, shown, t, a->level);
             gs_ui_opacity(ui, 1);
             character_area = (gs_rect){ cx - radius * 1.3f, cy - radius * 1.3f, radius * 2.6f, radius * 2.6f };
         }
@@ -1938,7 +1955,7 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
         float block = SDL_min(r.w * 0.62f, (r.h + block_full * full) * 0.3f) * full, radius = block * 0.4f;
         gs_rect stage = gs_cut_top(&room, block);
         float cx = stage.x + stage.w / 2, cy = stage.y + stage.h / 2;
-        if (radius > 2 && !avatar(ui, avatar_index(a->avatar), cx, cy, radius * 1.25f, shown, t, a->level)) character(ui, cx, cy, radius, shown, t, a->level);
+        if (radius > 2 && !avatar(ui, character_of(a, key), cx, cy, radius * 1.25f, shown, t, a->level)) character(ui, cx, cy, radius, shown, t, a->level);
         if (!preview && !small_one) character_area = (gs_rect){ cx - radius * 1.2f, cy - radius * 1.2f, radius * 2.4f, radius * 2.4f };
         bool listening = !preview && (a->mood == LISTENING || (a->always && a->mood == IDLE));
         gs_rect hint_line = gs_cut_top(&room, px * 1.8f);
@@ -2253,20 +2270,27 @@ static void setup_screen(gs_ui *ui, app *a, gs_rect area) {
     gs_cut_right(&two, 8);
     gs_ui_field(ui, two, "user", a->user, sizeof a->user, "user");
     gs_ui_field(ui, port, "port", a->port, sizeof a->port, "22");
-    // The character: six to a row, a tap choosing one.
+    // The character: "each agent" first (every conversation its own), then one for all of them, seven to a
+    // row, a tap choosing one.
     gs_cut_top(&r, 14);
     gs_ui_text(ui, gs_cut_top(&r, small * 1.6f), "character", small, DIM, -1);
-    enum { PER_ROW = 6 };
+    enum { PER_ROW = 7 };
     float cell = SDL_min(r.w / PER_ROW, 96);
-    gs_rect choices = gs_cut_top(&r, cell * ((AVATARS + PER_ROW - 1) / PER_ROW));
-    for (int i = 0; i < AVATARS; i++) {
-        gs_rect c = { choices.x + (float)(i % PER_ROW) * cell, choices.y + (float)(i / PER_ROW) * cell, cell, cell };
-        bool chosen = !SDL_strcmp(a->avatar, avatars[i]);
+    gs_rect choices = gs_cut_top(&r, cell * ((AVATARS + 1 + PER_ROW - 1) / PER_ROW));
+    for (int i = -1; i < AVATARS; i++) {
+        int k = i + 1;
+        gs_rect c = { choices.x + (float)(k % PER_ROW) * cell, choices.y + (float)(k / PER_ROW) * cell, cell, cell };
+        const char *name = i < 0 ? "each" : avatars[i];
+        bool chosen = !SDL_strcmp(a->avatar, name);
         if (chosen || gs_ui_hovered(ui, c)) gs_ui_round(ui, gs_inset(c, 2), 10, chosen ? RAISED : PANEL);
         if (chosen) gs_ui_outline(ui, gs_inset(c, 2), 10, 1, ACCENT);
-        if (frames[i][REST]) gs_ui_texture(ui, gs_inset(c, 8), frames[i][REST], NULL);
+        if (i < 0) {  // (four of them, small, for every agent its own)
+            gs_rect in = gs_inset(c, 6);
+            for (int q = 0; q < 4; q++)
+                if (frames[q * 3][REST]) gs_ui_texture(ui, (gs_rect){ in.x + (q % 2) * in.w / 2, in.y + (q / 2) * in.h / 2, in.w / 2, in.h / 2 }, frames[q * 3][REST], NULL);
+        } else if (frames[i][REST]) gs_ui_texture(ui, gs_inset(c, 8), frames[i][REST], NULL);
         else gs_ui_text(ui, c, avatars[i], small, TEXT, 0);
-        if (gs_ui_clicked(ui, c)) SDL_strlcpy(a->avatar, avatars[i], sizeof a->avatar), save_settings(a);
+        if (gs_ui_clicked(ui, c)) SDL_strlcpy(a->avatar, name, sizeof a->avatar), save_settings(a);
     }
     // Which new messages are read aloud, a tap going on to the next choice.
     gs_cut_top(&r, 14);
