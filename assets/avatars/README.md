@@ -40,3 +40,47 @@ Eight more characters were generated on 2026-12-02 as whole sheets of all eight 
 | ruffle | a golden chanterelle | Codex, gpt-6.2-sol | c8f93e48-1db1-4696-ba9f-351707f8b420 |
 
 Each sheet was cut into its eight cells and cleared under 40 of 255 opacity; all eight cells were cropped to one box that holds all of them, padded square (the character at the bottom), scaled to 360 px and reduced to 256 colours. In zuri's listening frame, a patch of the background left between the raised hand and the neck was cleared. The frames of each sheet overlap the resting frame's shape by 92 to 100%.
+
+## Thirty-seven more, one for each agent
+
+So that every agent in use has a character of its own, 70 more sheets were generated on 2026-12-02 by Codex (gpt-6.2-sol) in seven runs of ten, each given the first four characters' sheets and a brief that describes only their style and the eight-frame layout, the ideas being the model's. Both Codex and Gemini 4 hydrogen then scored all 70 blind, and of each idea that came more than once (five candles, five balls of yarn, four clouds) the best-scored sheet was kept; the five weakest or closest to another were left out, for 37. Each file is named for what it shows, as the models' names repeated. They were processed as the eight above, and every one's frames overlap the resting frame by at least 90%.
+
+| Character | Name the model gave it | What it is | Run | Mean blind score |
+| --- | --- | --- | --- | --- |
+| hedgehog | Bramble | hedgehog | a4541e69-f2fa-47ab-b5d6-6de0c5012474 | 91.5 |
+| cactus | Fenn | cactus | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 91.5 |
+| cloud | Nimbus | cloud | 066b740e-326a-432d-b47b-8775ea0f189d | 91 |
+| skunk | Sable | skunk | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 90.5 |
+| octopus | Inky | octopus | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 90 |
+| tortoise | Kettleback | tortoise | 066b740e-326a-432d-b47b-8775ea0f189d | 89.5 |
+| horn | Fanfare | horn | 066b740e-326a-432d-b47b-8775ea0f189d | 87.5 |
+| plant | Frond | potted plant | 90e4b236-5b35-49d2-b6e7-fcaca17a2b16 | 87.5 |
+| snail | Mica | snail | a4541e69-f2fa-47ab-b5d6-6de0c5012474 | 86.5 |
+| origami | Fold | origami | bc3945c0-7b01-43e5-8616-78f41c5a5864 | 86.5 |
+| owl | Dusk | owl | bc3945c0-7b01-43e5-8616-78f41c5a5864 | 86 |
+| waffle | Biscuit | waffle | 93cad074-8e44-470b-8ddf-42ff28bc1e24 | 86 |
+| rock | Cairn | rock | bc3945c0-7b01-43e5-8616-78f41c5a5864 | 85.5 |
+| grandma | Purl | grandmother | a4541e69-f2fa-47ab-b5d6-6de0c5012474 | 83.5 |
+| clam | Nacre | clam | 066b740e-326a-432d-b47b-8775ea0f189d | 83.5 |
+| kite | Kite | kite | cb454391-910f-4d67-900a-27cc2523740c | 83 |
+| jellyfish | Glimmer | jellyfish | cb454391-910f-4d67-900a-27cc2523740c | 82.5 |
+| envelope | Fold | envelope | a4541e69-f2fa-47ab-b5d6-6de0c5012474 | 82 |
+| manta | Rill | manta ray | a4541e69-f2fa-47ab-b5d6-6de0c5012474 | 81 |
+| lantern | Wick | lantern | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 80.5 |
+| yarn | Purl | yarn | 93cad074-8e44-470b-8ddf-42ff28bc1e24 | 80 |
+| crystal | Mica | crystal | 066b740e-326a-432d-b47b-8775ea0f189d | 79.5 |
+| spool | Spindle | spool | a4541e69-f2fa-47ab-b5d6-6de0c5012474 | 79.5 |
+| capybara | Saffron | capybara | cb454391-910f-4d67-900a-27cc2523740c | 79.5 |
+| puff | Miso | puff | 90e4b236-5b35-49d2-b6e7-fcaca17a2b16 | 79 |
+| volcano | Scoria | volcano | a4541e69-f2fa-47ab-b5d6-6de0c5012474 | 78.5 |
+| pangolin | Tuck | pangolin | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 78 |
+| anteater | Nori | anteater | 93cad074-8e44-470b-8ddf-42ff28bc1e24 | 77.5 |
+| gingerbread | Gable | gingerbread | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 76 |
+| penguin | Mainsail | penguin | cb454391-910f-4d67-900a-27cc2523740c | 75.5 |
+| elephant | Marlo | elephant | 93cad074-8e44-470b-8ddf-42ff28bc1e24 | 74.5 |
+| toucan | Pico | toucan | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 74 |
+| dumpling | Crimp | dumpling | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 73.5 |
+| domino | Domino | domino | 93cad074-8e44-470b-8ddf-42ff28bc1e24 | 73 |
+| accordion | Brio | accordion | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 72.5 |
+| bat | Saffron | bat | 066b740e-326a-432d-b47b-8775ea0f189d | 70.5 |
+| block | Click | block | cb454391-910f-4d67-900a-27cc2523740c | 70.5 |

@@ -1123,20 +1123,40 @@ static SDL_Texture *logo_of(const char *harness) {
     return NULL;
 }
 
-static void load_avatars(SDL_Renderer *ren) {
+// A character's frames are loaded the first time it is shown (frames_of), not all on starting: with
+// dozens of characters, every frame at once would take some 200 MB of a phone's graphics memory.
+static SDL_Renderer *avatar_ren;
+static bool avatar_loaded[AVATARS];
+
+static SDL_Texture *load_frame(const char *name, const char *state) {
+    char path[1100];
+    // (in a folder beside the program, or beside it, as an update to the desktop's app puts them)
+    SDL_snprintf(path, sizeof path, "%savatars/%s-%s.png", SDL_GetBasePath(), name, state);
+    SDL_Surface *img = SDL_LoadPNG(path);
+    if (!img) SDL_snprintf(path, sizeof path, "%s%s-%s.png", SDL_GetBasePath(), name, state), img = SDL_LoadPNG(path);
+    if (!img) return NULL;
+    SDL_Texture *t = SDL_CreateTextureFromSurface(avatar_ren, img);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+    SDL_DestroySurface(img);
+    return t;
+}
+
+static void need_avatar(int i) {
+    if (i < 0 || i >= AVATARS || avatar_loaded[i] || !avatar_ren) return;
     static const char *const states[] = { "rest", "blink", "speak", "listen" };
-    for (int i = 0; i < AVATARS; i++)
-        for (int k = 0; k < 4; k++) {
-            char path[1100];
-            // (in a folder beside the program, or beside it, as an update to the desktop's app puts them)
-            SDL_snprintf(path, sizeof path, "%savatars/%s-%s.png", SDL_GetBasePath(), avatars[i], states[k]);
-            SDL_Surface *img = SDL_LoadPNG(path);
-            if (!img) SDL_snprintf(path, sizeof path, "%s%s-%s.png", SDL_GetBasePath(), avatars[i], states[k]), img = SDL_LoadPNG(path);
-            if (!img) { SDL_Log("gear: no %s: %s", path, SDL_GetError()); continue; }
-            frames[i][k] = SDL_CreateTextureFromSurface(ren, img);
-            SDL_SetTextureScaleMode(frames[i][k], SDL_SCALEMODE_LINEAR);
-            SDL_DestroySurface(img);
-        }
+    for (int k = 0; k < 4; k++) {
+        char think[16];
+        SDL_snprintf(think, sizeof think, "think%d", k + 1);
+        frames[i][k] = load_frame(avatars[i], states[k]);
+        thinking[i][k] = load_frame(avatars[i], think);  // (where it has them)
+    }
+    avatar_loaded[i] = true;
+}
+
+static SDL_Texture **frames_of(int i) { need_avatar(i); return frames[i]; }
+
+static void load_avatars(SDL_Renderer *ren) {
+    avatar_ren = ren;
     for (int i = 0; i < HARNESSES; i++) {
         char path[1100];
         SDL_snprintf(path, sizeof path, "%savatars/harness-%s.png", SDL_GetBasePath(), harnesses[i]);
@@ -1147,18 +1167,6 @@ static void load_avatars(SDL_Renderer *ren) {
         SDL_SetTextureScaleMode(logos[i], SDL_SCALEMODE_LINEAR);
         SDL_DestroySurface(img);
     }
-    // (and its thinking frames, NAME-think1.png to NAME-think4.png, where they are)
-    for (int i = 0; i < AVATARS; i++)
-        for (int k = 0; k < 4; k++) {
-            char path[1100];
-            SDL_snprintf(path, sizeof path, "%savatars/%s-think%d.png", SDL_GetBasePath(), avatars[i], k + 1);
-            SDL_Surface *img = SDL_LoadPNG(path);
-            if (!img) SDL_snprintf(path, sizeof path, "%s%s-think%d.png", SDL_GetBasePath(), avatars[i], k + 1), img = SDL_LoadPNG(path);
-            if (!img) continue;
-            thinking[i][k] = SDL_CreateTextureFromSurface(ren, img);
-            SDL_SetTextureScaleMode(thinking[i][k], SDL_SCALEMODE_LINEAR);
-            SDL_DestroySurface(img);
-        }
 }
 
 static int avatar_index(const char *name) {
@@ -1184,7 +1192,7 @@ static int character_of(const app *a, const char *who) {
 // dots round it while thinking, and breathing all the time. False when its frames are not there, for
 // the drawn face instead.
 static bool avatar(gs_ui *ui, int which, float cx, float cy, float r, mood m, float t, float level) {
-    SDL_Texture **f = frames[which];
+    SDL_Texture **f = frames_of(which);
     if (!f[REST] || !f[BLINK] || !f[SPEAK] || !f[LISTEN]) return false;
     float breathe = resting ? 1 : 1 + 0.02f * SDL_sinf(t * 2.2f);
     if (m == LISTENING) {
@@ -1402,7 +1410,7 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
             // (each agent with its own character: that character, at the row's left)
             if (each_agent(a)) {
                 gs_rect face = gs_cut_left(&row, row.h);
-                SDL_Texture *f = frames[character_of(a, c->who)][REST];
+                SDL_Texture *f = frames_of(character_of(a, c->who))[REST];
                 if (f) gs_ui_texture(ui, face, f, NULL);
                 gs_cut_left(&row, 8);
             }
@@ -1510,7 +1518,7 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
     // (in a room, the logo of the member's agent's harness, or the chosen character)
     SDL_Texture *logo = e->mine ? NULL : logo_of(e->harness);
     if (logo) gs_ui_texture(ui, (gs_rect){ x, at.y + 2, mark, mark }, logo, NULL);
-    else if (!e->mine && frames[which][REST]) gs_ui_texture(ui, (gs_rect){ x, at.y + 2, mark, mark }, frames[which][REST], NULL);
+    else if (!e->mine && frames_of(which)[REST]) gs_ui_texture(ui, (gs_rect){ x, at.y + 2, mark, mark }, frames_of(which)[REST], NULL);
     else {
         gs_ui_circle(ui, x + mark / 2, at.y + 2 + mark / 2, mark / 2, RAISED);
         gs_ui_text(ui, (gs_rect){ x, at.y + 2, mark, mark }, "you", small * 0.6f, DIM, 0);
@@ -2306,8 +2314,8 @@ static void setup_screen(gs_ui *ui, app *a, gs_rect area) {
         if (i < 0) {  // (four of them, small, for every agent its own)
             gs_rect in = gs_inset(c, 6);
             for (int q = 0; q < 4; q++)
-                if (frames[q * 3][REST]) gs_ui_texture(ui, (gs_rect){ in.x + (q % 2) * in.w / 2, in.y + (q / 2) * in.h / 2, in.w / 2, in.h / 2 }, frames[q * 3][REST], NULL);
-        } else if (frames[i][REST]) gs_ui_texture(ui, gs_inset(c, 8), frames[i][REST], NULL);
+                if (frames_of(q * 3)[REST]) gs_ui_texture(ui, (gs_rect){ in.x + (q % 2) * in.w / 2, in.y + (q / 2) * in.h / 2, in.w / 2, in.h / 2 }, frames_of(q * 3)[REST], NULL);
+        } else if (frames_of(i)[REST]) gs_ui_texture(ui, gs_inset(c, 8), frames_of(i)[REST], NULL);
         else gs_ui_text(ui, c, avatars[i], small, TEXT, 0);
         if (gs_ui_clicked(ui, c)) SDL_strlcpy(a->avatar, name, sizeof a->avatar), save_settings(a);
     }

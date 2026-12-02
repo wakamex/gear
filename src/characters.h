@@ -3,5 +3,6 @@
 // at the end, so a kept choice's place does not change.
 #pragma once
 
-static const char *const gear_characters[] = { "tomato", "fox", "girl", "robot", "mallow", "shroomy", "steep", "nori", "sunday", "tansy", "zuri", "ruffle" };
+static const char *const gear_characters[] = { "tomato", "fox", "girl", "robot", "mallow", "shroomy", "steep", "nori", "sunday", "tansy", "zuri", "ruffle",
+                                                 "hedgehog", "cactus", "cloud", "skunk", "octopus", "tortoise", "horn", "plant", "snail", "origami", "owl", "waffle", "rock", "grandma", "clam", "kite", "jellyfish", "envelope", "manta", "lantern", "yarn", "crystal", "spool", "capybara", "puff", "volcano", "pangolin", "anteater", "gingerbread", "penguin", "elephant", "toucan", "dumpling", "domino", "accordion", "bat", "block" };
 enum { GEAR_CHARACTERS = (int)(sizeof gear_characters / sizeof *gear_characters) };
