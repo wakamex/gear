@@ -55,6 +55,11 @@ static const char *const read_names[] = { "replies to me", "this conversation", 
 typedef struct { char *text, *actions; char who[128]; char at[8]; bool mine, quiet, unfolded, laid_unfolded; float laid_w, laid_h; int chose; char speaker[128], harness[32]; Uint64 place; } entry;
 enum { HISTORY = 2000, CONVERSATIONS = 64 };
 typedef struct { char who[128]; int n; } unread;  // the replies in a conversation not yet seen
+#include "../characters.h"
+#define avatars gear_characters
+enum { AVATARS = GEAR_CHARACTERS };
+static struct { char who[128]; int character; } cast[256];  // each conversation's character, from the computer ('U')
+static int cast_count;
 typedef struct { int start, end; double at; } spoken_line;  // a sentence spoken ('L')
 
 typedef struct {
@@ -865,6 +870,12 @@ static void take_frames(app *a) {
                 for (int i = 0; i < before; i++)
                     if (had[i] && !a->unread[i].n) gs_notify_close(a->unread[i].who);
                 save_unread(a), trim_unread(a);
+                cast_count = 0;
+                for (gs_jv x = gs_json_first(gs_json_get(o, "characters")); x && cast_count < (int)SDL_arraysize(cast); x = gs_json_next(x)) {
+                    const char *name = gs_json_str(x, "");
+                    for (int k = 0; k < AVATARS; k++)
+                        if (!SDL_strcmp(avatars[k], name)) SDL_strlcpy(cast[cast_count].who, gs_json_key(x), sizeof cast[0].who), cast[cast_count++].character = k;
+                }
                 a->muted_count = 0;
                 for (gs_jv x = gs_json_first(gs_json_get(o, "muted")); x && a->muted_count < CONVERSATIONS; x = gs_json_next(x))
                     SDL_strlcpy(a->muted[a->muted_count++], gs_json_str(x, ""), sizeof a->muted[0]);
@@ -1097,8 +1108,7 @@ static void character(gs_ui *ui, float cx, float cy, float r, mood m, float t, f
 
 // Twelve drawn characters (assets/avatars, generated with Codex's and Gemini's image tools), each four
 // frames of the same size and place: at rest, blinking, speaking and listening; and four of thinking.
-static const char *const avatars[] = { "tomato", "fox", "girl", "robot", "mallow", "shroomy", "steep", "nori", "sunday", "tansy", "zuri", "ruffle" };
-enum { AVATARS = 12, REST = 0, BLINK, SPEAK, LISTEN };
+enum { REST = 0, BLINK, SPEAK, LISTEN };
 static SDL_Texture *frames[AVATARS][4];
 static SDL_Texture *thinking[AVATARS][4];  // a character's four thinking frames, where it has them
 // The agent harnesses' logos (assets/harness), beside a room member's messages.
@@ -1156,11 +1166,14 @@ static int avatar_index(const char *name) {
     return 0;
 }
 
-// The character a conversation is shown with: with "each" chosen in the settings, its own, picked from its
-// name (FNV-1a), the same on every device; otherwise the one chosen.
+// The character a conversation is shown with: with "each" chosen in the settings, its own, as the
+// computer gave it ('U' "characters": no two alike while there are enough), or before that, picked from
+// its name (FNV-1a); otherwise the one chosen.
 static bool each_agent(const app *a) { return !SDL_strcmp(a->avatar, "each"); }
 static int character_of(const app *a, const char *who) {
     if (!each_agent(a)) return avatar_index(a->avatar);
+    for (int i = 0; i < cast_count; i++)
+        if (!SDL_strcmp(cast[i].who, who)) return cast[i].character;
     Uint32 h = 2166136261u;
     for (const char *c = who; *c; c++) h = (h ^ (Uint8)*c) * 16777619u;
     return (int)(h % AVATARS);

@@ -10,6 +10,7 @@
 #include <unistd.h>
 #endif
 #include "agent.h"
+#include "characters.h"
 #include "env.h"
 #include "gs_json.h"
 #include "hear.h"
@@ -657,7 +658,11 @@ static void load_shared(void) {
     SDL_free(text);
 }
 
-// Kept, and sent to every client: {"unseen": {WHO: COUNT}, "muted": [WHO]}.
+// Each conversation's character, by the hub (below: cast_add).
+static struct { char who[128]; int character; } cast[SHARED];
+static int cast_count;
+
+// Kept, and sent to every client: {"unseen": {WHO: COUNT}, "muted": [WHO], "characters": {WHO: NAME}}.
 static void share(server *s) {
     char path[1100], *text = SDL_malloc(SHARED * 140), *out = text;
     *text = 0;
@@ -675,6 +680,9 @@ static void share(server *s) {
         if (unseen[i].n) gs_jval_set(counts, unseen[i].who, gs_jval_num(unseen[i].n));
     for (int i = 0; i < muted_count; i++) gs_jval_push(list, gs_jval_str(muted[i]));
     gs_jval_set(o, "unseen", counts), gs_jval_set(o, "muted", list);
+    gs_jval *who = gs_jval_object();  // (each conversation's character, by its name)
+    for (int i = 0; i < cast_count; i++) gs_jval_set(who, cast[i].who, gs_jval_str(gear_characters[cast[i].character]));
+    gs_jval_set(o, "characters", who);
     char *json = gs_jval_write(o, false);
     gs_jval_free(o);
     if (json) send_text(s, 'U', json);
@@ -714,6 +722,87 @@ static void mute(server *s, const char *who, bool on) {
     if (on && muted_count < SHARED) SDL_strlcpy(muted[muted_count++], who, sizeof muted[0]), share(s);
 }
 
+// ---- Each conversation's character ----
+
+// The character each conversation is shown with, given by the hub so that no two share one while there
+// are characters to spare, and kept in characters.json in gear's data folder in the order given. A new
+// conversation is first offered the one its name picks (FNV-1a), then the next one free, and when none
+// is free the one fewest have. On starting, the conversations of the log are given theirs newest first,
+// so those in use choose first, and of two sharing one, the later is moved to a free one if there is one.
+
+static int cast_users(int character) {
+    int n = 0;
+    for (int i = 0; i < cast_count; i++) n += cast[i].character == character;
+    return n;
+}
+
+static int cast_pick(const char *who) {
+    Uint32 h = 2166136261u;
+    for (const char *c = who; *c; c++) h = (h ^ (Uint8)*c) * 16777619u;
+    int start = (int)(h % GEAR_CHARACTERS), best = start;
+    for (int k = 0; k < GEAR_CHARACTERS; k++) {
+        int c = (start + k) % GEAR_CHARACTERS;
+        if (!cast_users(c)) return c;
+        if (cast_users(c) < cast_users(best)) best = c;
+    }
+    return best;
+}
+
+static int cast_find(const char *who) {
+    for (int i = 0; i < cast_count; i++)
+        if (!SDL_strcmp(cast[i].who, who)) return i;
+    return -1;
+}
+
+static void save_cast(void) {
+    gs_jval *list = gs_jval_array();
+    for (int i = 0; i < cast_count; i++) {
+        gs_jval *o = gs_jval_object();
+        gs_jval_set(o, "who", gs_jval_str(cast[i].who)), gs_jval_set(o, "character", gs_jval_str(gear_characters[cast[i].character]));
+        gs_jval_push(list, o);
+    }
+    char *json = gs_jval_write(list, true), path[1100];
+    gs_jval_free(list);
+    shared_path("characters.json", path, sizeof path);
+    if (json) SDL_SaveFile(path, json, SDL_strlen(json));
+    SDL_free(json);
+}
+
+// Gives `who` its character, if it has none: true when it was given one.
+static bool cast_add(const char *who) {
+    if (!*who || cast_find(who) >= 0 || cast_count == SHARED) return false;
+    int c = cast_pick(who);
+    SDL_strlcpy(cast[cast_count].who, who, sizeof cast[0].who), cast[cast_count++].character = c;
+    return true;
+}
+
+static void load_cast(void) {
+    char path[1100];
+    shared_path("characters.json", path, sizeof path);
+    size_t len = 0;
+    char *text = SDL_LoadFile(path, &len);
+    gs_json *doc = text ? gs_json_parse(text, len) : NULL;
+    for (gs_jv x = doc ? gs_json_first(gs_json_root(doc)) : NULL; x && cast_count < SHARED; x = gs_json_next(x)) {
+        const char *who = gs_json_str(gs_json_get(x, "who"), ""), *name = gs_json_str(gs_json_get(x, "character"), "");
+        int c = -1;
+        for (int k = 0; k < GEAR_CHARACTERS; k++)
+            if (!SDL_strcmp(gear_characters[k], name)) c = k;
+        if (!*who || c < 0) continue;
+        // (one already taken by an earlier conversation: a free one instead, where there is one)
+        if (cast_users(c)) {
+            int free_one = -1;
+            for (int k = 0; k < GEAR_CHARACTERS && free_one < 0; k++)
+                if (!cast_users(k)) free_one = k;
+            if (free_one >= 0) c = free_one;
+        }
+        SDL_strlcpy(cast[cast_count].who, who, sizeof cast[0].who), cast[cast_count++].character = c;
+    }
+    gs_json_free(doc), SDL_free(text);
+    for (int i = log_count - 1; i >= 0; i--)
+        if (!log_of[i].mine && !log_of[i].quiet) cast_add(log_of[i].who);
+    save_cast();
+}
+
 static void log_message(server *s, const char *who, const char *at, bool mine, bool quiet, const char *text, const char *actions, bool shown) {
     char now[8];
     if (!*at) stamp(now), at = now;
@@ -728,9 +817,11 @@ static void log_message(server *s, const char *who, const char *at, bool mine, b
     send_seq(s, l->seq);
     // (an agent's message no client in front of the user has open: unseen until one opens it)
     int *n;
-    if (!mine && !quiet && !in_view(s, who) && (n = unseen_of(who))) {
+    bool counted = !mine && !quiet && !in_view(s, who) && (n = unseen_of(who));
+    if (counted) ++*n;
+    if ((!mine && !quiet && cast_add(who) && (save_cast(), true)) || counted) {  // (told every client, as the counts are)
         int only = s->only, skip = s->skip;
-        s->only = s->skip = -1, ++*n, share(s), s->only = only, s->skip = skip;
+        s->only = s->skip = -1, share(s), s->only = only, s->skip = skip;
     }
 }
 
@@ -863,6 +954,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
         SDL_free(pref);
         load_log();
         load_shared();
+        load_cast();
     }
     // Everything Panetone posts to the user's channels, from where the hub last stopped (hub-feed-seq),
     // shown on the phone as Telegram shows it.
@@ -1205,6 +1297,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 hello(&s, from->target, from->tab, s.voice_name);
                 s.only = -1;
                 if (!from->background) seen(&s, open_in(from));
+                if (cast_add(open_in(from))) save_cast(), share(&s);  // (one opened before any message: its character)
                 break;
             }
             case 'S': {  // a setting changed: {"countdown": SECONDS} or {"hear": "next"}, told to every client
