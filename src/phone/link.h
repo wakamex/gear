@@ -30,6 +30,9 @@ gp_link_state gp_link_status(gp_link *l, char *why, size_t size);  // why it fai
 // The number of connections made so far, the one now among them: what the app told the computer
 // for one, such as the conversation it has open, it tells again when this changes.
 int gp_link_session(gp_link *l);
+// Gives the connection up and makes a new one at once, without the pause between tries: for when the
+// network changed under it, which would leave it carrying nothing.
+void gp_link_reconnect(gp_link *l);
 // The server's key as seen, once connected: to pin it when it was learned.
 bool gp_link_host_key(gp_link *l, char *out, size_t size);
 void gp_link_send(gp_link *l, char type, const void *data, uint32_t len);

@@ -44,6 +44,7 @@ struct gp_link {
     frame *in;
     SDL_AtomicInt background;  // the app is behind others, told to the computer on each connection
     SDL_AtomicInt sessions;    // connections made, counted before the first frame of each comes
+    SDL_AtomicInt restart;     // to be given up and made again at once (gp_link_reconnect)
     long long seen;            // the newest message's number come ('K'), told on each connection
     gp_link_heard *heard;      // told of each frame as it comes, on this thread
     void *heard_user;
@@ -211,6 +212,7 @@ static bool session(gp_link *l, char *why, size_t why_size) {
     Uint64 heard_at = SDL_GetTicks();
     while (!quitting(l)) {
         if (SDL_GetTicks() - heard_at > 60000) { SDL_strlcpy(why, "no word from the computer for a minute", why_size); break; }
+        if (SDL_GetAtomicInt(&l->restart)) { SDL_strlcpy(why, "the network changed", why_size); break; }
         // What is waiting goes out, as much as the channel takes.
         SDL_LockMutex(l->lock);
         ssize_t w = l->out_len ? libssh2_channel_write(ch, l->out, l->out_len) : 0;
@@ -274,7 +276,8 @@ static int run(void *user) {
         char wait[300];
         SDL_snprintf(wait, sizeof wait, "%s; again in a moment", why);
         set_state(l, GP_CONNECTING, wait);
-        for (int i = 0; i < 50 && !quitting(l); i++) SDL_Delay(100);
+        for (int i = 0; i < 50 && !quitting(l) && !SDL_GetAtomicInt(&l->restart); i++) SDL_Delay(100);
+        SDL_SetAtomicInt(&l->restart, 0);
     }
     return 0;
 }
@@ -324,6 +327,12 @@ void gp_link_close(gp_link *l) {
 }
 
 int gp_link_session(gp_link *l) { return SDL_GetAtomicInt(&l->sessions); }
+
+void gp_link_reconnect(gp_link *l) {
+    if (!l) return;
+    SDL_SetAtomicInt(&l->restart, 1);
+    wake_link(l);
+}
 
 gp_link_state gp_link_status(gp_link *l, char *why, size_t size) {
     SDL_LockMutex(l->lock);

@@ -498,6 +498,22 @@ static char behind_note[200];  // that, until it reaches the computer
 static SDL_AtomicInt woken;
 static Uint32 wake_event;
 
+// Android's word that the network changed (GearActivity, on its own thread): the link is made again on
+// the new network at once.
+static SDL_AtomicInt network_changed;
+#ifdef SDL_PLATFORM_ANDROID
+#include <jni.h>
+JNIEXPORT void JNICALL Java_org_wakamex_gear_GearActivity_nativeNetworkChanged(JNIEnv *env, jclass c) {
+    (void)env, (void)c;
+    SDL_SetAtomicInt(&network_changed, 1);
+    if (wake_event) {  // (the loop may be waiting seconds while nothing moves)
+        SDL_Event e = { .type = wake_event };
+        SDL_PushEvent(&e);
+    }
+}
+#endif
+
+
 static void heard(char type, const char *data, uint32_t len, void *user) {
     (void)user;
     if (wake_event && SDL_CompareAndSwapAtomicInt(&woken, 0, 1)) {
@@ -2806,6 +2822,7 @@ int main(int argc, char **argv) {
         SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, a.setup || a.picking || a.teaching ? "1" : "0");
         // The computer's key, pinned once it is first seen.
         char seen[128];
+        if (SDL_SetAtomicInt(&network_changed, 0) && a.link) gp_link_reconnect(a.link), debug_line("the network changed: connecting again");
         if (behind_note[0] && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN && a.session)  // (once greeted: what is sent before is dropped)
             gp_link_send(a.link, 'D', behind_note, (uint32_t)SDL_strlen(behind_note)), behind_note[0] = 0;
         if (a.link && !a.host_key[0] && gp_link_status(a.link, NULL, 0) == GP_OPEN && gp_link_host_key(a.link, seen, sizeof seen))
