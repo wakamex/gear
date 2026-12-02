@@ -204,7 +204,13 @@ static bool session(gp_link *l, char *why, size_t why_size) {
     char *in = SDL_malloc(1 << 20);
     size_t in_len = 0;
     bool open_seen = false;
+    // When the computer was last heard from, its keepalive answers among it: a connection that stalls
+    // without breaking (as when a phone's mobile network gives it a new address, which the computer
+    // never learns of) is given up after a minute of silence and made again, rather than waiting the
+    // many minutes the system takes to see it is gone.
+    Uint64 heard_at = SDL_GetTicks();
     while (!quitting(l)) {
+        if (SDL_GetTicks() - heard_at > 60000) { SDL_strlcpy(why, "no word from the computer for a minute", why_size); break; }
         // What is waiting goes out, as much as the channel takes.
         SDL_LockMutex(l->lock);
         ssize_t w = l->out_len ? libssh2_channel_write(ch, l->out, l->out_len) : 0;
@@ -214,6 +220,7 @@ static bool session(gp_link *l, char *why, size_t why_size) {
         if (w < 0 && w != LIBSSH2_ERROR_EAGAIN) { ssh_error(s, "the connection broke", why, why_size); break; }
         ssize_t r = libssh2_channel_read(ch, in + in_len, (1 << 20) - in_len);
         if (r > 0) {
+            heard_at = SDL_GetTicks();
             in_len += (size_t)r;
             take_frames(l, in, &in_len);
             if (!open_seen) open_seen = true, set_state(l, GP_OPEN, "connected");
@@ -233,6 +240,7 @@ static bool session(gp_link *l, char *why, size_t why_size) {
         // until the computer sends, something is to go out, or the next keepalive is due.
         struct pollfd p[2] = { { .fd = fd, .events = (short)(POLLIN | (more ? POLLOUT : 0)) }, { .fd = l->wake[0], .events = POLLIN } };
         poll(p, l->wake[0] >= 0 ? 2 : 1, more ? 20 : SDL_clamp(next, 1, 20) * 1000);
+        if (p[0].revents & POLLIN) heard_at = SDL_GetTicks();  // (bytes come, a keepalive's answer if not a frame)
         if (p[1].revents & POLLIN) {
             char drain[64];
             while (read(l->wake[0], drain, sizeof drain) > 0) {}
@@ -241,6 +249,7 @@ static bool session(gp_link *l, char *why, size_t why_size) {
         if (!more) {
             struct pollfd p = { .fd = fd, .events = POLLIN };
             poll(&p, 1, 20);
+            if (p.revents & POLLIN) heard_at = SDL_GetTicks();
         }
 #endif
     }
