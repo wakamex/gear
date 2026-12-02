@@ -2622,6 +2622,7 @@ int main(int argc, char **argv) {
     if (!a.setup && !shot) connect_link(&a);
     int frames = 0;
     Uint64 start = SDL_GetTicks();
+    Uint64 back_at = 0, back_event = 0;  // (when the app came back in front, until its first frame is told)
     // Where the finger (or mouse) went down, in the interface's points, and whether it has moved since.
     float press_x = 0, press_y = 0;
     bool down = false, went_down = false, went_up = false, moved = false;
@@ -2674,7 +2675,7 @@ int main(int argc, char **argv) {
             gp_link_send(a.link, 'D', line, (uint32_t)n);
             frames_drawn = why_lively = why_thinking = why_touched = why_resting = why_ui = why_woken = 0, counted_at = SDL_GetTicks();
         }
-        if (SDL_GetAtomicInt(&behind)) wait = speech_left(&a) > 0 || a.saying ? 20 : 5000;  // (frames wake it)
+        if (SDL_GetAtomicInt(&behind)) wait = speech_left(&a) > 0 || a.saying ? 20 : 500;
         if (SDL_WaitEventTimeout(&e, wait)) {
             do {
                 if (e.type == SDL_EVENT_QUIT) running = false;
@@ -2694,6 +2695,7 @@ int main(int argc, char **argv) {
 #endif
                 if (e.type == SDL_EVENT_WILL_ENTER_FOREGROUND) {
                     SDL_SetAtomicInt(&behind, 0);
+                    back_at = SDL_GetTicksNS(), back_event = e.common.timestamp;
                     SDL_snprintf(behind_note, sizeof behind_note, "while behind: %d frames, %d messages, %d notified, %d failed to notify, %d the user's or Panetone's, %d muted",
                                  SDL_SetAtomicInt(&behind_frames, 0), SDL_SetAtomicInt(&behind_messages, 0), SDL_SetAtomicInt(&behind_shown, 0),
                                  SDL_SetAtomicInt(&behind_failed, 0), SDL_SetAtomicInt(&behind_own, 0), SDL_SetAtomicInt(&behind_muted, 0));
@@ -2865,6 +2867,14 @@ int main(int argc, char **argv) {
         if (shot && ++frames >= 4) { gs_draw_save_png(ren, shot); running = false; }
         Uint64 drawn = SDL_GetTicksNS();
         SDL_RenderPresent(ren);
+        // (back in front: how long from the system's word of it to the first frame shown, to phone-debug.log)
+        if (back_at && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN && a.session) {
+            Uint64 now = SDL_GetTicksNS();
+            char line[160];
+            int n = SDL_snprintf(line, sizeof line, "back in front: first frame %.0f ms after the app heard of it, %.0f ms after the system's event", (now - back_at) / 1e6, (now - back_event) / 1e6);
+            gp_link_send(a.link, 'D', line, (uint32_t)n);
+            back_at = 0;
+        }
         // Typing's delay, to the computer's phone-debug.log: from the key's event to the frame showing
         // it, of which the frame's drawing and its presenting.
         if (typed_at && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN) {
