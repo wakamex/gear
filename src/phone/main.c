@@ -1602,6 +1602,12 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     // (at its end while its newest message shows, by where that started last frame)
     static float heights[2] = { 0, 0 }, newest_at[2] = { 0, 0 };
     float scroll = gs_ui_page_scroll(ui, id);
+    // (the page made shorter or taller, as by the on-screen keyboard coming or going: what was at its
+    // bottom, just above the box to type in, stays there, as chat apps keep it)
+    static float last_h[2];
+    if (last_h[preview] > 0 && SDL_fabsf(r.h - last_h[preview]) > 1 && *last_count >= 0)
+        scroll = SDL_max(0, scroll + last_h[preview] - r.h), gs_ui_page_scroll_to(ui, id, scroll, false);
+    last_h[preview] = r.h;
     bool at_end = scroll + r.h >= newest_at[preview];
     if (!preview) chat_at_end = at_end;
     gs_rect page = gs_ui_page_begin(ui, r, id);
