@@ -2710,7 +2710,12 @@ int main(int argc, char **argv) {
         bool lively = a.holding || a.pressing || a.mood == LISTENING || a.mood == SPEAKING || sw.settling || sw.axis || a.left >= 0 || speech_left(&a) > 0 ||
                       (a.always && a.mic);
         resting = !lively && a.mood != THINKING && SDL_GetTicks() - input_at > 30000;
-        int wait = lively ? (a.holding || a.mood != IDLE || sw.settling || sw.axis ? 5 : 30) : resting ? 1000 : 100;
+        // (a swipe at the screen's own rate; talking and speech at 30 a second, which their animations need no more than)
+        int wait = lively ? (sw.settling || sw.axis ? 5 : 33) : resting ? 1000 : 100;
+        // SDL keeps the screen on for as long as an app is in front, unless told otherwise: here only while
+        // talking, listening or reading aloud, and it goes off by the device's own timeout the rest of the time.
+        bool keep_on = a.holding || a.mood == LISTENING || a.mood == SPEAKING || speech_left(&a) > 0 || (a.always && a.mic);
+        if (keep_on == SDL_ScreenSaverEnabled()) keep_on ? SDL_DisableScreenSaver() : SDL_EnableScreenSaver();
         if (resting) {  // (to the next blink's start or end: 0.14 s every 4.1 s of the character's clock)
             float c = SDL_fmodf((float)(SDL_GetTicks() - start) / 1000.0f, 4.1f);
             wait = (int)(1000 * (c < 0.14f ? 0.14f - c : 4.1f - c)) + 1;
