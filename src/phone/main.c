@@ -1870,7 +1870,7 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
     // The character's room: all of it (1) or tucked away (0), gliding between, and while folded none.
     float full = preview ? 1 - a->compact : gs_ui_ease(ui, "stage", a->compact ? 0 : 1, 220);
     if (folded) full = 0;
-    bool small_one = !preview && (full < 0.5f);  // (the character small beside the box, past half way)
+    bool small_one = full < 0.5f;  // (the character small beside the box, past half way; also on a page swiped in)
     char buf[300];
     const char *now = preview ? "" : hint(a, buf, sizeof buf);
     mood shown = preview ? IDLE : a->always && a->mood == IDLE && st == GP_OPEN ? LISTENING : a->mood;
@@ -1915,7 +1915,7 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
             gs_ui_opacity(ui, SDL_clamp(1 - full * 2, 0, 1));
             if (!avatar(ui, character_of(a, key), cx, cy, radius * 1.25f, shown, t, a->level)) character(ui, cx, cy, radius, shown, t, a->level);
             gs_ui_opacity(ui, 1);
-            character_area = (gs_rect){ cx - radius * 1.3f, cy - radius * 1.3f, radius * 2.6f, radius * 2.6f };
+            if (!preview) character_area = (gs_rect){ cx - radius * 1.3f, cy - radius * 1.3f, radius * 2.6f, radius * 2.6f };
         }
         gs_rect send = gs_cut_right(&box, send_w);
         gs_cut_right(&box, 8);
