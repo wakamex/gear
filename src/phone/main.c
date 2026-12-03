@@ -2798,10 +2798,11 @@ int main(int argc, char **argv) {
                 // (the oldest key or typed text of the frame, for timing what typing waits for)
                 if ((e.type == SDL_EVENT_TEXT_INPUT || e.type == SDL_EVENT_KEY_DOWN) && !typed_at) typed_at = e.common.timestamp, frame_at = SDL_GetTicksNS();
                 // F1 and F2 go to the conversation with the newest unseen reply and with the oldest, as in
-                // wakterm, passing muted ones by; F3 mutes the open conversation, or unmutes it.
-                if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !a.setup && !a.viewing && (e.key.key == SDLK_F1 || e.key.key == SDLK_F2 || e.key.key == SDLK_F3)) {
+                // wakterm, passing muted ones by; F3 mutes the open conversation, or unmutes it; F4 opens all.
+                if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !a.setup && !a.viewing && (e.key.key == SDLK_F1 || e.key.key == SDLK_F2 || e.key.key == SDLK_F3 || e.key.key == SDLK_F4)) {
                     char to[128];
                     if (e.key.key == SDLK_F3) { if (a.open[0] && !is_all(a.open)) toggle_muted(&a, a.open); }
+                    else if (e.key.key == SDLK_F4) a.picking = false, open_conversation(&a, ALL);
                     else if (unseen_conversation(&a, e.key.key == SDLK_F1, to, sizeof to)) a.picking = false, open_conversation(&a, to), gs_ui_focus(ui, "compose");
                     continue;
                 }
