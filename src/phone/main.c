@@ -1185,7 +1185,7 @@ static int character_of(const app *a, const char *who) {
 // dots round it while thinking, and breathing all the time. False when its frames are not there, for
 // the drawn face instead.
 static bool avatar(gs_ui *ui, int which, float cx, float cy, float r, mood m, float t, float level) {
-    if (!frame_of(which, REST) || !frame_of(which, BLINK) || !frame_of(which, SPEAK) || !frame_of(which, LISTEN)) return false;
+    if (!frame_of(which, REST)) return false;
     float breathe = resting ? 1 : 1 + 0.02f * SDL_sinf(t * 2.2f);
     if (m == LISTENING) {
         for (int i = 0; i < 3; i++) {
@@ -1204,8 +1204,9 @@ static bool avatar(gs_ui *ui, int which, float cx, float cy, float r, mood m, fl
     else if (blinking) k = BLINK;
     float bob = m == THINKING ? r * 0.03f * SDL_sinf(t * 3) : 0, size = 2 * r * breathe;
     // Thinking, with its frames: looking up one way and the other, eyes closed, about to speak, in turn.
-    bool poses = frame_of(which, THINK) && frame_of(which, THINK + 1) && frame_of(which, THINK + 2) && frame_of(which, THINK + 3);
-    SDL_Texture *shown = frame_of(which, k);
+    // (only the frames shown are loaded: a conversation swiped in, at rest, needs one)
+    bool poses = m == THINKING && frame_of(which, THINK) && frame_of(which, THINK + 1) && frame_of(which, THINK + 2) && frame_of(which, THINK + 3);
+    SDL_Texture *shown = frame_of(which, k) ? frame_of(which, k) : frame_of(which, REST);
     if (m == THINKING && poses) {
         static const int order[] = { 0, 1, 0, 1, 2, 2, 3, 0 };
         shown = frame_of(which, THINK + order[(int)(t / 0.5f) % 8]);
@@ -2084,8 +2085,11 @@ static float rubber(float x, float d) {
     return x < 0 ? -r : r;
 }
 
-static void swipe_down(swipe *w, float x, float y) {
-    if (w->settling) return;
+static void swipe_step(swipe *w, app *a);
+
+// (a press while the last swipe eases in lands it at once, so swipes can follow each other quickly)
+static void swipe_down(swipe *w, app *a, float x, float y) {
+    if (w->settling) w->ms = 0, swipe_step(w, a);
     *w = (swipe){ .down = true, .x0 = x, .y0 = y };
 }
 
@@ -2772,7 +2776,7 @@ int main(int argc, char **argv) {
                     // (a swipe starts outside the conversation's page, which scrolls: on the character, or on the bar
                     // under the page, the box to type in among it unless what is typed scrolls)
                     bool on_bar = gs_rect_contains(compose_area, press_x, press_y) && !compose_scrolls;
-                    if (!a.setup && !a.picking && !a.viewing && (!gs_rect_contains(chat_area, press_x, press_y) || on_bar) && !gs_rect_contains(grip_area, press_x, press_y)) swipe_down(&sw, press_x, press_y);
+                    if (!a.setup && !a.picking && !a.viewing && (!gs_rect_contains(chat_area, press_x, press_y) || on_bar) && !gs_rect_contains(grip_area, press_x, press_y)) swipe_down(&sw, &a, press_x, press_y);
                     drag_x = press_x, drag_y = press_y;
                 }
                 if (e.type == SDL_EVENT_MOUSE_WHEEL && a.viewing) {  // (moved by the wheel too, Shift for across)
@@ -2886,6 +2890,14 @@ int main(int argc, char **argv) {
         float t = (float)(SDL_GetTicks() - start) / 1000.0f;
         last_area = area;
         swipe_step(&sw, &a);
+        // (the characters of the conversations beside the open one, loaded before a swipe brings them in)
+        static char ready_for[128];
+        if (!sw.axis && SDL_strcmp(ready_for, a.open)) {
+            SDL_strlcpy(ready_for, a.open, sizeof ready_for);
+            char near[128];
+            for (int step = -1; step <= 1; step += 2)
+                if (beside(&a, step, near, sizeof near)) frame_of(character_of(&a, near), REST);
+        }
         // (by where the list was last frame: the tap that opened it does not close it)
         bool was_picking = a.picking;
         // A finger on the conversation takes it from following what is heard (the follow button excepted).
