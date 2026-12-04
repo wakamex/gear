@@ -1474,8 +1474,9 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
     gp_rich_order(e->place);
     const char *text = e->text;
     // Panetone's receipt or notice: dim, without a mark, a header or a speaker, folded to its first
-    // line ("…" when there is more), which a tap unfolds and folds again.
-    if (e->quiet) {
+    // line ("…" when there is more), which a tap unfolds and folds again. One with answers to press, as
+    // Panetone's notice that an agent still waits for an answer, is drawn as a message, its buttons under it.
+    if (e->quiet && !(e->actions && *e->actions)) {
         float time_w = gs_ui_text_width(ui, e->at, small) + 8, line = gs_ui_text_height(ui, "0", px, 1e6f) + 4;
         size_t first = strcspn(text, "\n");
         const char *rest = text + first;
