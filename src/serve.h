@@ -16,6 +16,8 @@
 //   'F' a file for the next message: its name, a zero byte, its bytes (4 MB at most, or the last piece); kept in gear's data
 //       folder under attachments/DATE/, and named in the message, "[attached TYPE: PATH]", as Panetone
 //       names a file sent from Telegram
+//   'I' a picture of a message, by its path (from 'Z''s "files"): answered with 'B' and 'A', or with
+//       nothing when no message has it or it cannot be read
 //   'C' {"to": the route, "action": one of a question's answers (from 'Z''s "actions")}: pressed, as
 //       its Telegram button is; a refusal comes back as 'F'
 //   'Y' {"word", "say"}: the word taught to be said so from now on (an empty "say" forgets it), or ""
@@ -53,7 +55,7 @@
 //       "actions" [{"id", "label"}] as they now are, the chosen marked, or none once the form is closed}
 //   'Z' a message to show and not speak: {"seq", "who", "at", "text", "mine" when the user's, "again" when given
 //       again after 'K', "quiet" for Panetone's own notice, "actions" [{"id", "label"}] for a question's
-//       answers to press with 'C'}: a
+//       answers to press with 'C', "files" [{"path", "name"}] for the pictures attached, asked for with 'I'}: a
 //       reply from an agent sent to before, what Panetone posts to Mihai's own channels (the hub
 //       follows `panetone watch`), as Telegram shows it, or one given again after the phone's 'K'
 //   'K' the number of the message just sent ('M', 'R' or 'Z'), as the hub's log (hub-log.jsonl) has it
@@ -63,6 +65,9 @@
 //       "left": seconds before it is sent, or -1}
 //   'J' {"word", "say": as taught or "", "dictionary": CMUdict's way respelled ("proh-tahn") or ""}
 //   'Y' the words taught: [{"word", "say"}]
+//   'B' a piece of a picture asked for with 'I': its path, a zero byte, the piece's bytes (512 KB at
+//       most); the last piece comes as 'A'
+//   'A' a picture asked for with 'I', or its last piece
 //   'S' what is happening, for the client to show ("hearing", "waiting for NAME")
 //   'U' what is unseen and muted, the same on every client: {"unseen": {WHO: COUNT}, "muted": [WHO]},
 //       on connecting and whenever it changes
@@ -74,6 +79,8 @@
 // The largest file a client may send for a message ('P' and 'F'), and the pieces a larger than one
 // frame is sent in (the app's FILE_MOST and FILE_PIECE are the same).
 enum { GEAR_FILE_MOST = 100 * 1024 * 1024, GEAR_FILE_PIECE = 4 * 1024 * 1024 };
+// The largest picture sent to a client ('I'), and its pieces ('B'), under the 1 MB frames the phone reads
+enum { GEAR_PICTURE_MOST = 32 * 1024 * 1024, GEAR_PICTURE_PIECE = 512 * 1024 };
 
 // Serves one client on standard input and output; with `hub`, stays running and serves whichever
 // client connects to its socket ($XDG_RUNTIME_DIR/gear-hub.sock), the newest taking over, its log of

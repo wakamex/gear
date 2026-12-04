@@ -44,6 +44,8 @@ typedef struct {
     char *text;  // SDL_free it
     // A question's answers, to be pressed as its Telegram buttons are: "ID\tLABEL\n" for each, or ""
     char actions[1536];
+    // The pictures attached (PNG or JPEG), "PATH\tNAME\n" each with PATH where Panetone keeps it, or ""
+    char files[2048];
     char harness[32];  // the harness of the agent that posted it ("claude", "codex"), or ""
 } gear_post;
 

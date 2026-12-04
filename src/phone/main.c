@@ -7,6 +7,8 @@
 #include <string.h>
 #include "gs_draw.h"
 #include "gs_background.h"
+#include "gs_image.h"
+#include "gs_jobs.h"
 #include "gs_json.h"
 #include "gs_notify.h"
 #include "gs_mix.h"
@@ -52,7 +54,8 @@ static const char *const read_names[] = { "replies to me", "this conversation", 
 // actions: a question's answers, pressed as its Telegram buttons are, "ID\tLABEL\n" each, or NULL;
 // chose: the one pressed, from 1, or 0 for none yet
 // speaker, harness: in a room, the member that posted it and its agent's harness ("claude"), or ""
-typedef struct { char *text, *actions; char who[128]; char at[8]; bool mine, quiet, unfolded, laid_unfolded; float laid_w, laid_h; int chose; char speaker[128], harness[32]; Uint64 place; } entry;
+// files: its pictures, "PATH\tNAME\n" each with PATH where the computer keeps it (asked for with 'I'), or NULL
+typedef struct { char *text, *actions, *files; char who[128]; char at[8]; bool mine, quiet, unfolded, laid_unfolded; float laid_w, laid_h; int chose; char speaker[128], harness[32]; Uint64 place; } entry;
 enum { HISTORY = 2000, CONVERSATIONS = 64 };
 typedef struct { char who[128]; int n; } unread;  // the replies in a conversation not yet seen
 #include "../characters.h"
@@ -70,6 +73,7 @@ typedef struct {
     float volume;         // of what the app plays, 0 to 2 (kept here, for this device)
     bool compact;         // the character tucked away, small at the left of the box to type in
     char *viewing;        // a table shown at its full size over the rest (its Markdown), or NULL
+    bool viewing_picture; // `viewing` is a picture's path instead, shown whole
     // Files to send with the next message, picked with the system's file dialog: where each is, and its name
     char attached[8][1100], attached_name[8][128];
     bool attached_made[8];  // a file the app made (a pasted image), removed once sent or taken off
@@ -196,7 +200,7 @@ static void trim_unread(app *a);
 static void remember(app *a, const char *text, const char *who, const char *at, bool mine) {
     // (the oldest going, a count may now be more than its conversation's replies kept)
     bool full = a->count == HISTORY;
-    if (full) SDL_free(a->history[0].text), SDL_free(a->history[0].actions), SDL_memmove(a->history, a->history + 1, (HISTORY - 1) * sizeof *a->history), a->count--;
+    if (full) SDL_free(a->history[0].text), SDL_free(a->history[0].actions), SDL_free(a->history[0].files), SDL_memmove(a->history, a->history + 1, (HISTORY - 1) * sizeof *a->history), a->count--;
     if (full && a->unread_count) trim_unread(a);
     entry *e = &a->history[a->count++];
     *e = (entry){ 0 };  // (a slot taken again after the oldest went holds a copy of the one before it)
@@ -215,6 +219,18 @@ static char *actions_of(gs_jv o) {
     char *out = SDL_calloc(1, cap);
     for (gs_jv x = gs_json_first(list); x; x = gs_json_next(x))
         SDL_strlcat(out, gs_json_str(gs_json_get(x, "id"), ""), cap), SDL_strlcat(out, "\t", cap), SDL_strlcat(out, gs_json_str(gs_json_get(x, "label"), ""), cap), SDL_strlcat(out, "\n", cap);
+    return out;
+}
+
+// A message's pictures from its JSON's "files", as "PATH\tNAME\n" each; NULL for none.
+static char *files_of(gs_jv o) {
+    gs_jv list = gs_json_get(o, "files");
+    if (!gs_json_count(list)) return NULL;
+    size_t cap = 1;
+    for (gs_jv x = gs_json_first(list); x; x = gs_json_next(x)) cap += SDL_strlen(gs_json_str(gs_json_get(x, "path"), "")) + SDL_strlen(gs_json_str(gs_json_get(x, "name"), "")) + 2;
+    char *out = SDL_calloc(1, cap);
+    for (gs_jv x = gs_json_first(list); x; x = gs_json_next(x))
+        SDL_strlcat(out, gs_json_str(gs_json_get(x, "path"), ""), cap), SDL_strlcat(out, "\t", cap), SDL_strlcat(out, gs_json_str(gs_json_get(x, "name"), ""), cap), SDL_strlcat(out, "\n", cap);
     return out;
 }
 
@@ -251,6 +267,17 @@ static void save_answers(app *a, const entry *e) {
     }
     gs_jval_set(o, "actions", list);
     gs_jval_set(o, "chose", gs_jval_num(e->chose));
+    if (e->files) {
+        gs_jval *files = gs_jval_array();
+        for (const char *x = e->files, *tab, *end; (tab = SDL_strchr(x, '\t')) && (end = SDL_strchr(tab, '\n')); x = end + 1) {
+            char path[1100], name[1100];
+            SDL_snprintf(path, sizeof path, "%.*s", (int)(tab - x), x), SDL_snprintf(name, sizeof name, "%.*s", (int)(end - tab - 1), tab + 1);
+            gs_jval *one = gs_jval_object();
+            gs_jval_set(one, "path", gs_jval_str(path)), gs_jval_set(one, "name", gs_jval_str(name));
+            gs_jval_push(files, one);
+        }
+        gs_jval_set(o, "files", files);
+    }
     char *line = gs_jval_write(o, false), path[1100];
     gs_jval_free(o);
     settings_path(a, path, sizeof path, "history.jsonl");
@@ -273,14 +300,15 @@ static void load_history(app *a) {
         entry *e = NULL;
         if (text && gs_json_bool(gs_json_get(o, "update"), false)) {  // (a kept message's answers, or the one pressed)
             if ((e = kept_message(a, gs_json_str(gs_json_get(o, "who"), ""), text, false))) {
-                char *x = actions_of(o);
+                char *x = actions_of(o), *f = files_of(o);
                 if (x) SDL_free(e->actions), e->actions = x;
+                if (f) SDL_free(e->files), e->files = f;
                 e->chose = (int)gs_json_num(gs_json_get(o, "chose"), e->chose);
             }
         } else if (text) {
             remember(a, text, gs_json_str(gs_json_get(o, "who"), ""), gs_json_str(gs_json_get(o, "at"), ""), gs_json_bool(gs_json_get(o, "mine"), false));
             e = &a->history[a->count - 1];
-            e->quiet = gs_json_bool(gs_json_get(o, "quiet"), false), e->actions = actions_of(o);
+            e->quiet = gs_json_bool(gs_json_get(o, "quiet"), false), e->actions = actions_of(o), e->files = files_of(o);
             SDL_strlcpy(e->speaker, gs_json_str(gs_json_get(o, "speaker"), ""), sizeof e->speaker);
             SDL_strlcpy(e->harness, gs_json_str(gs_json_get(o, "harness"), ""), sizeof e->harness);
         }
@@ -689,6 +717,69 @@ static void say_again(app *a, const entry *e) {
     a->reply_base = gs_stream_position(a->play) + speech_left(a);
 }
 
+// ---- Pictures ----
+
+// The pictures attached to messages, asked of the computer ('I') the first time one is drawn, come in
+// pieces ('B', the last 'A'), and kept compressed in gesso's image cache by their path there.
+static gs_images *pictures;
+static Uint32 asked_pictures[1024];  // the paths asked for, by hash, in this run
+static int asked_count;
+static char *coming;                 // the picture coming in pieces: its path, a zero byte, its bytes
+static size_t coming_len;
+
+static void ask_picture(app *a, const char *path) {
+    Uint32 h = SDL_murmur3_32(path, SDL_strlen(path), 0);
+    for (int i = 0; i < asked_count; i++)
+        if (asked_pictures[i] == h) return;
+    if (!a->link || gp_link_status(a->link, NULL, 0) != GP_OPEN || asked_count == (int)SDL_arraysize(asked_pictures)) return;
+    asked_pictures[asked_count++] = h;
+    gp_link_send(a->link, 'I', path, (uint32_t)SDL_strlen(path));
+}
+
+// A piece of a picture come: kept until the last, which puts it in the cache.
+static void picture_piece(app *a, const char *data, uint32_t len, bool last) {
+    size_t name = SDL_strnlen(data, len);
+    if (name == len) return;
+    if (coming && SDL_strcmp(coming, data)) SDL_free(coming), coming = NULL, coming_len = 0;  // (another's: the one before was cut off)
+    if (!coming) coming = SDL_malloc(name + 1), SDL_memcpy(coming, data, name + 1), coming_len = name + 1;
+    char *more = SDL_realloc(coming, coming_len + len - name - 1);
+    if (!more) return;
+    coming = more, SDL_memcpy(coming + coming_len, data + name + 1, len - name - 1), coming_len += len - name - 1;
+    if (!last) return;
+    if (pictures) gs_images_put(pictures, coming, coming + name + 1, coming_len - name - 1);
+    // (the messages with it laid out again, now at its size)
+    for (int i = 0; i < a->count; i++)
+        if (a->history[i].files && SDL_strstr(a->history[i].files, coming)) a->history[i].laid_w = 0;
+    SDL_free(coming), coming = NULL, coming_len = 0;
+}
+
+// A message's pictures under its text, each as wide as the message at most and 400 points tall at
+// most: their height, with `draw` drawn at `x, y` (a tap shows one whole). One not come yet is asked
+// for and takes no room until it comes.
+static float message_pictures(gs_ui *ui, app *a, const entry *e, float x, float y, float w, bool draw, bool live_controls) {
+    float h = 0;
+    for (const char *f = e->files, *tab, *end; f && (tab = SDL_strchr(f, '\t')) && (end = SDL_strchr(tab, '\n')); f = end + 1) {
+        char path[1100];
+        SDL_snprintf(path, sizeof path, "%.*s", (int)(tab - f), f);
+        int pw, ph;
+        if (!pictures || !gs_images_size(pictures, path, &pw, &ph) || pw <= 0 || ph <= 0) {
+            if (pictures) ask_picture(a, path);
+            continue;
+        }
+        float scale = SDL_min(SDL_min(1.0f, w / pw), 400.0f / ph);
+        gs_rect r = { x, y + h, pw * scale, ph * scale };
+        if (draw) {
+            float s = gs_ui_scale(ui);
+            SDL_Texture *t = gs_images_get(pictures, path, (int)(r.w * s), (int)(r.h * s));
+            if (t) gs_ui_texture(ui, r, t, NULL);
+            else gs_ui_fill(ui, r, RAISED);
+            if (live_controls && gs_ui_clicked(ui, r)) SDL_free(a->viewing), a->viewing = SDL_strdup(path), a->viewing_picture = true, a->view_x = a->view_y = 0;
+        }
+        h += r.h + 6;
+    }
+    return h;
+}
+
 static void take_frames(app *a) {
     char type, *data;
     uint32_t len;
@@ -743,6 +834,9 @@ static void take_frames(app *a) {
                 // (its answers to press, on it as new or on the one had, such as a reply come as 'R')
                 entry *with = gs_json_count(gs_json_get(o, "actions")) ? kept_message(a, who, text, mine) : NULL;
                 if (with && !with->actions) with->actions = actions_of(o), with->laid_w = 0, save_answers(a, with);
+                // (and its pictures, the same way)
+                entry *pictured = gs_json_count(gs_json_get(o, "files")) ? kept_message(a, who, text, mine) : NULL;
+                if (pictured && !pictured->files) pictured->files = files_of(o), pictured->laid_w = 0, save_answers(a, pictured);
                 // (read aloud when new, as the setting asks: not one given again on connecting)
                 // (with "all" open, "this conversation" is every one)
                 bool wanted = a->read == READ_ALL || (a->read == READ_OPEN && (!SDL_strcmp(who, a->open) || is_all(a->open)));
@@ -753,6 +847,10 @@ static void take_frames(app *a) {
             gs_json_free(doc);
             break;
         }
+        case 'B':  // a piece of a picture asked for, more to come
+        case 'A':  // a picture asked for, or its last piece
+            picture_piece(a, data, len, type == 'A');
+            break;
         case 'K': {  // the number of the message just come, kept for asking for what follows it
             long long seq = SDL_strtoll(data, NULL, 10);
             if (seq > a->seen) {
@@ -1498,6 +1596,8 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
     gp_rich_style style = { e->mine ? small + 1 : px, 11, e->mine ? DIM : (live ? BRIGHT : TEXT), ACCENT, BORDER, (SDL_FColor){ 1, 1, 1, 0.04f },
                             BRIGHT, (SDL_FColor){ 0.77f, 0.53f, 0.17f, 0.22f } };
     float h = head + gp_rich(ui, (gs_rect){ at.x + pad, 0, w, 0 }, text, &style, false) + 8;
+    float pictures_at = h - 2;
+    h += message_pictures(ui, a, e, at.x + pad, 0, w, false, false);
     // A question's answers under it, a button each, as Telegram shows them.
     int answers = 0;
     for (const char *x = e->actions; x && *x; x++) answers += *x == '\n';
@@ -1552,6 +1652,7 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
         style.text = TEXT;  // (the rest of a message being heard stays as it was, the sentence brighter)
         gp_rich_marked(ui, (gs_rect){ x, at.y + head, w, 0 }, text, &style, from, to, &a->mark_y);
     } else gp_rich(ui, (gs_rect){ x, at.y + head, w, 0 }, text, &style, true);
+    message_pictures(ui, a, e, x, at.y + pictures_at, w, true, !preview);
     // (a Claude question form's options are chosen one by one, each marked ✓ by Panetone, and it stays
     // open until it is submitted, chatted about or cancelled; any other question's first press ends it)
     bool form = e->actions && !SDL_strncmp(e->actions, "wakf:", 5);
@@ -1664,6 +1765,17 @@ static void table_screen(gs_ui *ui, app *a, gs_rect area) {
     gs_rect head = gs_cut_top(&r, px * 2.2f);
     gs_rect close = gs_cut_right(&head, gs_ui_text_width(ui, "close", px) + 16);
     gs_ui_text(ui, close, "close", px, gs_ui_hovered(ui, close) ? ACCENT : TEXT, 1);
+    // (a picture whole: pinched, scrolled or clicked to zoom, and closed by a tap beside it too)
+    if (a->viewing_picture) {
+        gs_ui_text(ui, head, "pinch or scroll to zoom", small, DIM, -1);
+        gs_cut_top(&r, 6);
+        int w, h;
+        SDL_Texture *t = pictures ? gs_images_full(pictures, a->viewing, &w, &h) : NULL;
+        bool beside = t && gs_ui_image_view(ui, r, a->viewing, t);
+        if (beside || gs_ui_clicked(ui, close) || gs_ui_key(ui, SDLK_ESCAPE, 0) || gs_ui_key(ui, SDLK_AC_BACK, 0))
+            SDL_free(a->viewing), a->viewing = NULL, a->viewing_picture = false;
+        return;
+    }
     gs_ui_text(ui, head, "drag or scroll to see all of it", small, DIM, -1);
     gs_cut_top(&r, 6);
     gp_rich_style style = { px, 11, TEXT, ACCENT, BORDER, (SDL_FColor){ 1, 1, 1, 0.04f }, BRIGHT, (SDL_FColor){ 0, 0, 0, 0 } };
@@ -2656,6 +2768,8 @@ int main(int argc, char **argv) {
     SDL_snprintf(font, sizeof font, "%sClankerMono-Regular.ttf", SDL_GetBasePath());
     gs_fontset_prepend(fonts, font);
     gs_ui *ui = gs_ui_new(win, ren, fonts);
+    gs_jobs *jobs = gs_jobs_new(2);
+    pictures = gs_images_new(ren, jobs, 64 * 1024 * 1024);  // (messages' pictures, compressed, 64 MB at most)
     gs_update *update = shot ? NULL : start_updates(win);
     Uint64 input_at = SDL_GetTicks();  // (the last key, click or touch, for when an update may restart)
     bool restart = false;
@@ -2700,6 +2814,17 @@ int main(int argc, char **argv) {
                 if (next) a.lines[0].start = (int)(heard - t), a.lines[0].end = (int)(next - t), a.lines[0].at = 0, a.line_count = 1, a.lines_of = t;
                 break;
             }
+    if (shot && !SDL_strcmp(argv[3], "picture")) {  // (an agent's message with a picture attached, the picture here already)
+        char path[1100], files[1200];
+        SDL_snprintf(path, sizeof path, "%savatars/cactus-rest.png", SDL_GetBasePath());
+        SDL_snprintf(files, sizeof files, "%s\tcactus.png\n", path);
+        remember(&a, "Here is the figure.\n[attached: cactus.png]", "knowcap", "15:04", false);
+        a.history[a.count - 1].files = SDL_strdup(files);
+        SDL_strlcpy(a.open, "knowcap", sizeof a.open);
+        size_t n = 0;
+        void *bytes = SDL_LoadFile(path, &n);
+        if (bytes) gs_images_put(pictures, path, bytes, n), SDL_free(bytes);
+    }
     if (shot && !SDL_strcmp(argv[3], "type")) SDL_strlcpy(a.typed, "Can you check whether the phone build passed, and if it did, install it on the PC too?", sizeof a.typed), gs_ui_focus(ui, "compose");
     if (shot && !SDL_strcmp(argv[3], "swipe")) sw.axis = 1, sw.size = 400, sw.off = -170;  // (40% of the way to the next)
     Uint64 typed_at = 0, frame_at = 0;  // (in ns: the frame's first key event, and when the frame took it)
@@ -2923,7 +3048,7 @@ int main(int argc, char **argv) {
             // (its controls there, such as settings, would take the clicks meant for the table's).
             if (!a.viewing) talk_screen(ui, &a, sw.off != 0 ? shifted(area, sw.axis, sw.off) : area, t, a.open);
             char *clicked = gp_rich_take_table();
-            if (clicked) SDL_free(a.viewing), a.viewing = clicked, a.view_x = a.view_y = 0, went_down = false;
+            if (clicked) SDL_free(a.viewing), a.viewing = clicked, a.viewing_picture = false, a.view_x = a.view_y = 0, went_down = false;
             if (a.viewing) table_screen(ui, &a, area);
             // A press is on the character only where it went down, not where the pointer was last.
             bool on_character = went_down && !a.picking && !a.viewing && gs_rect_contains(character_area, press_x, press_y);
@@ -2946,6 +3071,7 @@ int main(int argc, char **argv) {
         if (shot && ++frames >= 4) { gs_draw_save_png(ren, shot); running = false; }
         Uint64 drawn = SDL_GetTicksNS();
         SDL_RenderPresent(ren);
+        if (gs_images_end_frame(pictures)) gs_ui_wake(ui, 0);  // (a picture decoded: drawn at once)
         // (back in front: how long from the system's word of it to the first frame shown, to phone-debug.log)
         if (back_at && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN && a.session) {
             Uint64 now = SDL_GetTicksNS();
@@ -2971,6 +3097,8 @@ int main(int argc, char **argv) {
     stop_holding(&a);
     gp_link_close(a.link);
     gs_mix_close();
+    gs_images_free(pictures), pictures = NULL;
+    gs_jobs_free(jobs);
     gs_ui_free(ui);
     if (restart) {
         const char *args[72];

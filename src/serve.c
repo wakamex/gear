@@ -31,8 +31,8 @@ typedef struct frame { struct frame *next; char type; Uint32 len; char *data; in
 // A message shown to the phone, numbered and kept (in hub-log.jsonl, so a restart keeps it too), for
 // giving again to a phone that missed it.
 // actions: a question's answers, "ID\tLABEL\n" each, or NULL; speaker and harness: in a room, the member that
-// posted it and its agent's harness, or ""
-typedef struct { long long seq; char *text, *actions; char who[128]; char at[8]; bool mine; bool quiet; char speaker[128], harness[32]; } logged;
+// posted it and its agent's harness, or ""; files: its pictures, "PATH\tNAME\n" each, or NULL
+typedef struct { long long seq; char *text, *actions, *files; char who[128]; char at[8]; bool mine; bool quiet; char speaker[128], harness[32]; } logged;
 enum { LOG = 1000 };
 
 // A client: the phone, or the desktop's app, each connected to the hub at once. Its frames are read on
@@ -432,6 +432,7 @@ static delivery out_to;
 static void log_message(server *s, const char *who, const char *at, bool mine, bool quiet, const char *text, const char *actions, bool shown);
 // The room member and harness the next message logged is from (log_message clears them).
 static char next_speaker[128], next_harness[32];
+static char next_files[2048];  // the pictures attached to the next message logged (log_message clears them)
 static void send_seq(server *s, long long seq);
 static long long log_seq;  // the newest message's number in the log
 static const char *conversation_of(const char *tab) { return *tab ? tab : "read back"; }
@@ -564,16 +565,27 @@ static char *log_line(const logged *l) {
         }
         gs_jval_set(o, "actions", list);
     }
+    if (l->files) {
+        gs_jval *list = gs_jval_array();
+        for (const char *f = l->files, *tab, *end; (tab = SDL_strchr(f, '\t')) && (end = SDL_strchr(tab, '\n')); f = end + 1) {
+            char path[1100], name[1100];
+            SDL_snprintf(path, sizeof path, "%.*s", (int)(tab - f), f), SDL_snprintf(name, sizeof name, "%.*s", (int)(end - tab - 1), tab + 1);
+            gs_jval *one = gs_jval_object();
+            gs_jval_set(one, "path", gs_jval_str(path)), gs_jval_set(one, "name", gs_jval_str(name));
+            gs_jval_push(list, one);
+        }
+        gs_jval_set(o, "files", list);
+    }
     char *json = gs_jval_write(o, false);
     gs_jval_free(o);
     return json;
 }
 
 static logged *log_add(long long seq, const char *who, const char *at, bool mine, bool quiet, const char *text, const char *actions) {
-    if (log_count == LOG) SDL_free(log_of[0].text), SDL_free(log_of[0].actions), SDL_memmove(log_of, log_of + 1, (LOG - 1) * sizeof *log_of), log_count--;
+    if (log_count == LOG) SDL_free(log_of[0].text), SDL_free(log_of[0].actions), SDL_free(log_of[0].files), SDL_memmove(log_of, log_of + 1, (LOG - 1) * sizeof *log_of), log_count--;
     logged *l = &log_of[log_count++];
     l->seq = seq, l->mine = mine, l->quiet = quiet, l->text = SDL_strdup(text), l->actions = actions && *actions ? SDL_strdup(actions) : NULL;
-    l->speaker[0] = l->harness[0] = 0;
+    l->speaker[0] = l->harness[0] = 0, l->files = NULL;
     SDL_strlcpy(l->who, who, sizeof l->who), SDL_strlcpy(l->at, at, sizeof l->at);
     if (seq > log_seq) log_seq = seq;
     return l;
@@ -602,6 +614,13 @@ static void load_log(void) {
                                 gs_json_bool(gs_json_get(o, "mine"), false), gs_json_bool(gs_json_get(o, "quiet"), false), text, actions);
             SDL_strlcpy(l->speaker, gs_json_str(gs_json_get(o, "speaker"), ""), sizeof l->speaker);
             SDL_strlcpy(l->harness, gs_json_str(gs_json_get(o, "harness"), ""), sizeof l->harness);
+            char files[2048] = "";
+            for (gs_jv f = gs_json_first(gs_json_get(o, "files")); f; f = gs_json_next(f)) {
+                char one[2210];
+                SDL_snprintf(one, sizeof one, "%s\t%s\n", gs_json_str(gs_json_get(f, "path"), ""), gs_json_str(gs_json_get(f, "name"), ""));
+                if (SDL_strlen(files) + SDL_strlen(one) < sizeof files) SDL_strlcat(files, one, sizeof files);
+            }
+            if (*files) l->files = SDL_strdup(files);
             lines++;
         }
         gs_json_free(doc);
@@ -809,6 +828,7 @@ static void log_message(server *s, const char *who, const char *at, bool mine, b
     logged *l = log_add(log_seq + 1, who, at, mine, quiet, text, actions);
     SDL_strlcpy(l->speaker, next_speaker, sizeof l->speaker), SDL_strlcpy(l->harness, next_harness, sizeof l->harness);
     next_speaker[0] = next_harness[0] = 0;
+    if (*next_files) l->files = SDL_strdup(next_files), next_files[0] = 0;
     char *line = log_line(l);
     SDL_IOStream *io = SDL_IOFromFile(log_path, "ab");
     if (io) SDL_WriteIO(io, line, SDL_strlen(line)), SDL_WriteIO(io, "\n", 1), SDL_CloseIO(io);
@@ -1235,6 +1255,35 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 if (io) SDL_IOprintf(io, "%s %s\n", at, f->data), SDL_CloseIO(io);
                 break;
             }
+            case 'I': {  // a picture of a message, by its path: sent to the client that asked, in pieces
+                // (only one a logged message has, so a client cannot read any other file here)
+                char want[1100];
+                SDL_snprintf(want, sizeof want, "%s\t", f->data);
+                bool known = false;
+                for (int i = log_count - 1; i >= 0 && !known; i--)
+                    for (const char *x = log_of[i].files; x && *x && !known; x = SDL_strchr(x, '\n') ? SDL_strchr(x, '\n') + 1 : "")
+                        known = !SDL_strncmp(x, want, SDL_strlen(want));
+                size_t n = 0;
+                void *bytes = known ? SDL_LoadFile(f->data, &n) : NULL;
+                if (!bytes || n > GEAR_PICTURE_MOST) {
+                    SDL_free(bytes);
+                    break;
+                }
+                // (a piece at a time, as the phone reads frames of up to 1 MB: the path, a zero byte, the bytes)
+                size_t name = SDL_strlen(f->data) + 1, at = 0;
+                char *piece = SDL_malloc(name + GEAR_PICTURE_PIECE);
+                SDL_memcpy(piece, f->data, name);
+                s.only = f->from;
+                do {
+                    size_t k = SDL_min(GEAR_PICTURE_PIECE, n - at);
+                    SDL_memcpy(piece + name, (char *)bytes + at, k);
+                    at += k;
+                    send_frame(&s, at < n ? 'B' : 'A', piece, (Uint32)(name + k));
+                } while (at < n);
+                s.only = -1;
+                SDL_free(piece), SDL_free(bytes);
+                break;
+            }
             case 'J': {  // a word to say rightly: how it is taught to be said, and CMUdict's way
                 char said[128] = "", suggested[128] = "";
                 gear_pronounce_get(f->data, said, sizeof said);
@@ -1371,6 +1420,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
         // Panetone's posts, to the phone or kept for it: what the agent sent to now posts to end its
         // turn is its reply, shown and spoken (as text alone to a phone in the background).
         for (gear_post p; feed && gear_feed_next(feed, *target ? target_tab : "", &p); SDL_free(p.text)) {
+            SDL_strlcpy(next_files, p.files, sizeof next_files);
             // (in a room, each post shown as its speaker's, without the "NAME: " Panetone puts before it: a
             // member's with its agent's harness, and Panetone's or a person's with none)
             char speaker[128] = "";
@@ -1389,14 +1439,16 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 s.asked = false;
                 if (!p.shown) {
                     if (s.talker >= 0) s.only = s.talker, send_text(&s, 'R', p.text), s.only = -1;
-                    s.skip = *p.actions ? -1 : s.talker;
+                    // (with answers or pictures, 'Z' to the talking client too, which carries them)
+                    bool more = *p.actions || *p.files;
+                    s.skip = more ? -1 : s.talker;
                     log_message(&s, p.who, p.at, false, false, p.text, p.actions, true);
                     s.skip = -1;
-                    if (s.talker >= 0 && !*p.actions) s.only = s.talker, send_seq(&s, log_seq), s.only = -1;  // (its number)
+                    if (s.talker >= 0 && !more) s.only = s.talker, send_seq(&s, log_seq), s.only = -1;  // (its number)
                 }
                 if (s.talker >= 0 && !s.clients[s.talker].background) speak(&s, p.text);
             } else log_message(&s, p.who, p.at, p.kind == GEAR_POST_MINE, p.quiet, p.text, p.actions, true);
-            next_speaker[0] = next_harness[0] = 0;  // (not left for another message when this one was only spoken)
+            next_speaker[0] = next_harness[0] = next_files[0] = 0;  // (not left for another message when this one was only spoken)
         }
         SDL_Delay(10);
     }

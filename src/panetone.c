@@ -100,6 +100,7 @@ typedef struct line {
     char *text;
     char who[128], at[8], kind[16], via[32], id[64], final_id[64];
     char actions[1536];  // its answers to press: "ID\tLABEL\n" each
+    char files[2048];    // its pictures: "PATH\tNAME\n" each
     char harness[32];    // of the agent that posted it, or ""
     long long seq;
 } line;
@@ -135,6 +136,16 @@ static line *parse(const char *json, size_t n) {
         SDL_snprintf(one, sizeof one, "%s\t%s\n", gs_json_str(gs_json_get(a, "id"), ""), gs_json_str(gs_json_get(a, "label"), ""));
         if (!SDL_strchr(gs_json_str(gs_json_get(a, "id"), ""), '\t') && SDL_strlen(p->actions) + SDL_strlen(one) < sizeof p->actions)
             SDL_strlcat(p->actions, one, sizeof p->actions);
+    }
+    // Its pictures, where Panetone keeps them, for the clients to show.
+    for (gs_jv f = gs_json_first(gs_json_get(o, "attachments")); f; f = gs_json_next(f)) {
+        const char *path = gs_json_str(gs_json_get(f, "path"), ""), *name = gs_json_str(gs_json_get(f, "name"), "");
+        const char *dot = SDL_strrchr(name, '.');
+        bool picture = dot && (!SDL_strcasecmp(dot, ".png") || !SDL_strcasecmp(dot, ".jpg") || !SDL_strcasecmp(dot, ".jpeg"));
+        char one[1100];
+        SDL_snprintf(one, sizeof one, "%s\t%s\n", path, name);
+        if (picture && *path && !SDL_strpbrk(path, "\t\n") && !SDL_strpbrk(name, "\t\n") && SDL_strlen(p->files) + SDL_strlen(one) < sizeof p->files)
+            SDL_strlcat(p->files, one, sizeof p->files);
     }
     // The text, and each attachment by name (the file stays on the computer).
     const char *text = gs_json_str(gs_json_get(o, "text"), "");
@@ -238,6 +249,7 @@ void gear_feed_close(gear_feed *f) {
 static void post_of(const line *l, gear_post_kind kind, bool quiet, bool shown, char *text, gear_post *out) {
     *out = (gear_post){ kind, quiet, shown, "", "", text, "", "" };
     SDL_strlcpy(out->actions, l->actions, sizeof out->actions);
+    SDL_strlcpy(out->files, l->files, sizeof out->files);
     SDL_strlcpy(out->harness, l->harness, sizeof out->harness);
     SDL_strlcpy(out->who, l->who, sizeof out->who), SDL_strlcpy(out->at, l->at, sizeof out->at);
 }
