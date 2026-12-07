@@ -724,6 +724,17 @@ static void say_again(app *a, const entry *e) {
 static gs_images *pictures;
 static Uint32 asked_pictures[1024];  // the paths asked for, by hash, in this run
 static int asked_count;
+// (and those come, put in the cache: one is looked up there only once come, since the cache takes a
+// name it does not have for an address to download, which fails and is then what it finds by that name)
+static Uint32 had_pictures[1024];
+static int had_count;
+
+static bool have_picture(const char *path) {
+    Uint32 h = SDL_murmur3_32(path, SDL_strlen(path), 0);
+    for (int i = 0; i < had_count; i++)
+        if (had_pictures[i] == h) return true;
+    return false;
+}
 static char *coming;                 // the picture coming in pieces: its path, a zero byte, its bytes
 static size_t coming_len;
 
@@ -746,7 +757,8 @@ static void picture_piece(app *a, const char *data, uint32_t len, bool last) {
     if (!more) return;
     coming = more, SDL_memcpy(coming + coming_len, data + name + 1, len - name - 1), coming_len += len - name - 1;
     if (!last) return;
-    if (pictures) gs_images_put(pictures, coming, coming + name + 1, coming_len - name - 1);
+    if (pictures && had_count < (int)SDL_arraysize(had_pictures) && gs_images_put(pictures, coming, coming + name + 1, coming_len - name - 1))
+        had_pictures[had_count++] = SDL_murmur3_32(coming, name, 0);
     // (the messages with it laid out again, now at its size)
     for (int i = 0; i < a->count; i++)
         if (a->history[i].files && SDL_strstr(a->history[i].files, coming)) a->history[i].laid_w = 0;
@@ -762,10 +774,11 @@ static float message_pictures(gs_ui *ui, app *a, const entry *e, float x, float 
         char path[1100];
         SDL_snprintf(path, sizeof path, "%.*s", (int)(tab - f), f);
         int pw, ph;
-        if (!pictures || !gs_images_size(pictures, path, &pw, &ph) || pw <= 0 || ph <= 0) {
+        if (!pictures || !have_picture(path)) {
             if (pictures) ask_picture(a, path);
             continue;
         }
+        if (!gs_images_size(pictures, path, &pw, &ph) || pw <= 0 || ph <= 0) continue;
         float scale = SDL_min(SDL_min(1.0f, w / pw), 400.0f / ph);
         gs_rect r = { x, y + h, pw * scale, ph * scale };
         if (draw) {
@@ -2823,7 +2836,7 @@ int main(int argc, char **argv) {
         SDL_strlcpy(a.open, "knowcap", sizeof a.open);
         size_t n = 0;
         void *bytes = SDL_LoadFile(path, &n);
-        if (bytes) gs_images_put(pictures, path, bytes, n), SDL_free(bytes);
+        if (bytes) gs_images_put(pictures, path, bytes, n), had_pictures[had_count++] = SDL_murmur3_32(path, SDL_strlen(path), 0), SDL_free(bytes);
     }
     if (shot && !SDL_strcmp(argv[3], "type")) SDL_strlcpy(a.typed, "Can you check whether the phone build passed, and if it did, install it on the PC too?", sizeof a.typed), gs_ui_focus(ui, "compose");
     if (shot && !SDL_strcmp(argv[3], "swipe")) sw.axis = 1, sw.size = 400, sw.off = -170;  // (40% of the way to the next)
