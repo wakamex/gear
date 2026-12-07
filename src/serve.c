@@ -839,7 +839,11 @@ static void log_message(server *s, const char *who, const char *at, bool mine, b
     int *n;
     bool counted = !mine && !quiet && !in_view(s, who) && (n = unseen_of(who));
     if (counted) ++*n;
-    if ((!mine && !quiet && cast_add(who) && (save_cast(), true)) || counted) {  // (told every client, as the counts are)
+    // (a message of the user's to a conversation, through any client or channel, Telegram's too: its
+    // replies before it were read)
+    bool read = mine && (n = unseen_of(who)) && *n;
+    if (read) *n = 0;
+    if ((!mine && !quiet && cast_add(who) && (save_cast(), true)) || counted || read) {  // (told every client, as the counts are)
         int only = s->only, skip = s->skip;
         s->only = s->skip = -1, share(s), s->only = only, s->skip = skip;
     }
