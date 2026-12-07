@@ -74,6 +74,7 @@ typedef struct {
     bool compact;         // the character tucked away, small at the left of the box to type in
     char *viewing;        // a table shown at its full size over the rest (its Markdown), or NULL
     bool viewing_picture; // `viewing` is a picture's path instead, shown whole
+    char viewing_name[256]; // that picture's file name, offered when it is saved
     // Files to send with the next message, picked with the system's file dialog: where each is, and its name
     char attached[8][1100], attached_name[8][128];
     bool attached_made[8];  // a file the app made (a pasted image), removed once sent or taken off
@@ -291,7 +292,18 @@ static void load_history(app *a) {
     settings_path(a, path, sizeof path, "history.jsonl");
     size_t n = 0;
     char *all = SDL_LoadFile(path, &n);
-    for (char *line = all, *end; line && line < all + n; line = end + 1) {
+    // (only the newest HISTORY messages are kept, so only the lines from the HISTORY-th message from the
+    // end are read, with the answers saved after it; the file, appended to as messages come, is written
+    // again as those lines alone once it holds as many again before them)
+    char *from = all;
+    int messages = 0, before = 0;
+    for (char *c = all ? all + n : NULL; c && c-- > all;) {
+        if ((c != all && c[-1] != '\n') || *c == '\n' || !SDL_strncmp(c, "{\"update\"", 9)) continue;  // (a message's line starts at c)
+        if (messages < HISTORY) messages++, from = c;
+        else before++;
+    }
+    if (before >= HISTORY) SDL_SaveFile(path, from, n - (size_t)(from - all));
+    for (char *line = from, *end; line && line < all + n; line = end + 1) {
         if (!(end = SDL_strchr(line, '\n'))) end = all + n;
         gs_json *doc = gs_json_parse(line, (size_t)(end - line));
         if (!doc) continue;
@@ -719,6 +731,8 @@ static void say_again(app *a, const entry *e) {
 
 // ---- Pictures ----
 
+static SDL_Window *main_window;  // (for the file dialogs)
+
 // The pictures attached to messages, asked of the computer ('I') the first time one is drawn, come in
 // pieces ('B', the last 'A'), and kept compressed in gesso's image cache by their path there.
 static gs_images *pictures;
@@ -786,11 +800,31 @@ static float message_pictures(gs_ui *ui, app *a, const entry *e, float x, float 
             SDL_Texture *t = gs_images_get(pictures, path, (int)(r.w * s), (int)(r.h * s));
             if (t) gs_ui_texture(ui, r, t, NULL);
             else gs_ui_fill(ui, r, RAISED);
-            if (live_controls && gs_ui_clicked(ui, r)) SDL_free(a->viewing), a->viewing = SDL_strdup(path), a->viewing_picture = true, a->view_x = a->view_y = 0;
+            if (live_controls && gs_ui_clicked(ui, r)) {
+                SDL_free(a->viewing), a->viewing = SDL_strdup(path), a->viewing_picture = true, a->view_x = a->view_y = 0;
+                SDL_snprintf(a->viewing_name, sizeof a->viewing_name, "%.*s", (int)(end - tab - 1), tab + 1);
+            }
         }
         h += r.h + 6;
     }
     return h;
+}
+
+// A picture saved where the system's save dialog says (a file, or on Android a document), from a copy
+// of its bytes taken when the dialog opened; how it went shows in the picture's view.
+typedef struct { void *bytes; size_t len; } picture_copy;
+static SDL_AtomicInt picture_saved;  // 0 nothing yet, 1 saved, 2 not saved
+
+static void save_picture(void *user, const char *const *files, int filter) {
+    (void)filter;
+    picture_copy *c = user;
+    if (files && files[0]) {
+        SDL_IOStream *io = SDL_IOFromFile(files[0], "wb");
+        bool ok = io && SDL_WriteIO(io, c->bytes, c->len) == c->len;
+        if (io && !SDL_CloseIO(io)) ok = false;
+        SDL_SetAtomicInt(&picture_saved, ok ? 1 : 2);
+    }
+    SDL_free(c->bytes), SDL_free(c);
 }
 
 static void take_frames(app *a) {
@@ -1049,7 +1083,7 @@ static void take_frames(app *a) {
     if (a->mood == THINKING && a->reply && a->reply_done) a->mood = IDLE;
     // The next new message to read, once nothing is being said or heard.
     if (a->to_read_count && !a->saying && a->mood == IDLE && !a->holding && speech_left(a) <= 0) {
-        entry e = { (char *)a->to_read[0], "", "", false };
+        entry e = { .text = (char *)a->to_read[0] };
         SDL_memmove(a->to_read, a->to_read + 1, (size_t)--a->to_read_count * sizeof *a->to_read);
         say_again(a, &e);
         a->following = chat_at_end;  // (not pulled away from what is being read further back)
@@ -1743,7 +1777,7 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
         y += h + 8;
     }
     if (!preview && a->said && *a->said) {
-        entry now = { a->said, "", "", true };
+        entry now = { .text = a->said, .mine = true };
         SDL_strlcpy(now.who, here(a), sizeof now.who);
         gs_ui_opacity(ui, 0.7f);
         y += message_block(ui, a, (gs_rect){ page.x, y, page.w, 0 }, &now, true, true) + 8;
@@ -1780,7 +1814,21 @@ static void table_screen(gs_ui *ui, app *a, gs_rect area) {
     gs_ui_text(ui, close, "close", px, gs_ui_hovered(ui, close) ? ACCENT : TEXT, 1);
     // (a picture whole: pinched, scrolled or clicked to zoom, and closed by a tap beside it too)
     if (a->viewing_picture) {
-        gs_ui_text(ui, head, "pinch or scroll to zoom", small, DIM, -1);
+        gs_cut_right(&head, 8);
+        gs_rect save = gs_cut_right(&head, gs_ui_text_width(ui, "save", px) + 16);
+        gs_ui_text(ui, save, "save", px, gs_ui_hovered(ui, save) ? ACCENT : TEXT, 1);
+        size_t len = 0;
+        void *bytes = gs_ui_clicked(ui, save) && pictures ? gs_images_file(pictures, a->viewing, &len) : NULL;
+        if (bytes) {
+            picture_copy *c = SDL_malloc(sizeof *c);
+            *c = (picture_copy){ bytes, len };
+            SDL_SetAtomicInt(&picture_saved, 0);
+            const char *dot = SDL_strrchr(a->viewing_name, '.');
+            SDL_DialogFileFilter kind = { dot && SDL_strcasecmp(dot, ".png") ? "JPEG picture" : "PNG picture", dot && SDL_strcasecmp(dot, ".png") ? "jpg;jpeg" : "png" };
+            SDL_ShowSaveFileDialog(save_picture, c, main_window, &kind, 1, a->viewing_name[0] ? a->viewing_name : NULL);
+        }
+        int saved = SDL_GetAtomicInt(&picture_saved);
+        gs_ui_text(ui, head, saved == 1 ? "saved" : saved == 2 ? "could not save it" : "pinch or scroll to zoom", small, saved == 2 ? OVER : DIM, -1);
         gs_cut_top(&r, 6);
         int w, h;
         SDL_Texture *t = pictures ? gs_images_full(pictures, a->viewing, &w, &h) : NULL;
@@ -1801,7 +1849,6 @@ static gs_rect follow_area;  // the button to follow what is heard again, when i
 static gs_rect newest_area;  // the button to the conversation's newest message, when it shows
 static gs_rect compose_area;  // the box to type in and its send button
 static bool compose_scrolls;  // its text is more than it shows, so a drag on it scrolls it
-static SDL_Window *main_window;  // (for the file dialog)
 static gs_rect grip_area;     // the handle that tucks the character away, which a swipe does not start on
 static gs_rect chat_area;  // where the open conversation's page and the box to type in were, which a swipe does not start on
 
