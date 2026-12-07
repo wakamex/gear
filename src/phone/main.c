@@ -71,6 +71,7 @@ typedef struct {
     bool always;          // always on: listening without holding, the computer finding the messages
     int read;             // which new messages are read aloud: READ_REPLIES, READ_OPEN or READ_ALL
     float volume;         // of what the app plays, 0 to 2 (kept here, for this device)
+    float text_size;      // the text's size against the platform's own, 0.7 to 1.6 (kept here, for this device)
     bool compact;         // the character tucked away, small at the left of the box to type in
     char *viewing;        // a table shown at its full size over the rest (its Markdown), or NULL
     bool viewing_picture; // `viewing` is a picture's path instead, shown whole
@@ -168,7 +169,7 @@ static void load_settings(app *a) {
     char *text = SDL_LoadFile(path, NULL);
     SDL_strlcpy(a->port, "22", sizeof a->port);
     SDL_strlcpy(a->avatar, "each", sizeof a->avatar);
-    a->volume = 1;
+    a->volume = 1, a->text_size = 1;
     char *save = NULL;
     for (char *line = text ? SDL_strtok_r(text, "\n", &save) : NULL; line; line = SDL_strtok_r(NULL, "\n", &save)) {
         char *eq = SDL_strchr(line, '=');
@@ -182,6 +183,7 @@ static void load_settings(app *a) {
         else if (!SDL_strcmp(line, "always")) a->always = *v == '1';
         else if (!SDL_strcmp(line, "read")) a->read = SDL_clamp(SDL_atoi(v), 0, 2);
         else if (!SDL_strcmp(line, "volume")) a->volume = SDL_clamp((float)SDL_atof(v), 0, 2);
+        else if (!SDL_strcmp(line, "text_size")) a->text_size = SDL_clamp((float)SDL_atof(v), 0.7f, 1.6f);
         else if (!SDL_strcmp(line, "compact")) a->compact = *v == '1';
         else if (!SDL_strcmp(line, "avatar")) SDL_strlcpy(a->avatar, v, sizeof a->avatar);
         else if (!SDL_strcmp(line, "open")) SDL_strlcpy(a->open, v, sizeof a->open);
@@ -192,7 +194,7 @@ static void load_settings(app *a) {
 static void save_settings(app *a) {
     char path[1100], text[920];
     settings_path(a, path, sizeof path, "settings.txt");
-    SDL_snprintf(text, sizeof text, "host=%s\nuser=%s\nport=%s\nhost_key=%s\nalways=%d\navatar=%s\nopen=%s\nread=%d\nvolume=%.2f\ncompact=%d\n", a->host, a->user, a->port, a->host_key, a->always, a->avatar, a->open, a->read, a->volume, a->compact);
+    SDL_snprintf(text, sizeof text, "host=%s\nuser=%s\nport=%s\nhost_key=%s\nalways=%d\navatar=%s\nopen=%s\nread=%d\nvolume=%.2f\ncompact=%d\ntext_size=%.2f\n", a->host, a->user, a->port, a->host_key, a->always, a->avatar, a->open, a->read, a->volume, a->compact, a->text_size);
     SDL_SaveFile(path, text, SDL_strlen(text));
 }
 
@@ -1408,11 +1410,21 @@ static const char *hint(app *a, char *buf, size_t size) {
 
 // The text's size, and the secondary text's (dim): on the phone 18 points both, to be read easily; on
 // the desktop gink's, 15 points and 13, read closer up on a bigger screen.
+// Both scaled by the text size chosen in the settings (set_text_size).
 #ifdef SDL_PLATFORM_ANDROID
-static float px = 18, small = 18;
+enum { PX = 18, SMALL = 18 };
 #else
-static float px = 15, small = 13;
+enum { PX = 15, SMALL = 13 };
 #endif
+static float px = PX, small = SMALL;
+
+// The text at `size` times the platform's own, gesso's controls' too; the messages laid out again.
+static void set_text_size(gs_ui *ui, app *a, float size) {
+    px = PX * size, small = SMALL * size;
+    gs_ui_style *style = gs_ui_style_of(ui);
+    style->text_px = style->small_px = px, style->row = px * 2.2f;
+    for (int i = 0; i < a->count; i++) a->history[i].laid_w = 0;
+}
 static gs_rect character_area;  // where the character was drawn, which holding down on starts listening
 
 // The conversations to open: those with messages, the newest first, then the agents without one yet.
@@ -2509,6 +2521,15 @@ static void setup_screen(gs_ui *ui, app *a, gs_rect area) {
     float was = a->volume;
     gs_ui_slider(ui, gs_cut_top(&r, row), "volume", &a->volume, 0, 2);
     if (a->volume != was) gs_mix_set_volume(a->volume), save_settings(a);
+    // The text's size on this device, applied as it is dragged and kept when let go.
+    gs_cut_top(&r, 14);
+    char size[32];
+    SDL_snprintf(size, sizeof size, "text size: %.0f%%", a->text_size * 100);
+    gs_ui_text(ui, gs_cut_top(&r, small * 1.6f), size, small, DIM, -1);
+    float size_was = a->text_size;
+    gs_ui_slider(ui, gs_cut_top(&r, row), "text size", &a->text_size, 0.7f, 1.6f);
+    a->text_size = SDL_roundf(a->text_size * 20) / 20;  // (in steps of 5%)
+    if (a->text_size != size_was) set_text_size(ui, a, a->text_size), save_settings(a);
     // The computer's settings, shared by every device: always-on's countdown, and the recognition model.
     // (as its last greeting gave them; changing them needs the connection)
     bool on = a->link && gp_link_status(a->link, NULL, 0) == GP_OPEN;
@@ -2834,8 +2855,7 @@ int main(int argc, char **argv) {
     Uint64 input_at = SDL_GetTicks();  // (the last key, click or touch, for when an update may restart)
     bool restart = false;
     // (gesso's controls, buttons, fields and the box to type in, with text the size of the rest)
-    gs_ui_style *style = gs_ui_style_of(ui);
-    style->text_px = style->small_px = px, style->row = px * 2.2f;
+    set_text_size(ui, &a, a.text_size);
     load_avatars(ren);
     who_lock = SDL_CreateMutex();
     if (!shot) gs_notify_init("gear", "org.wakamex.gear", NULL, notification_clicked);
