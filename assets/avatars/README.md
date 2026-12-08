@@ -84,3 +84,18 @@ So that every agent in use has a character of its own, 70 more sheets were gener
 | accordion | Brio | accordion | 65ddf003-5c1e-49d4-b732-61a7d4487d52 | 72.5 |
 | bat | Saffron | bat | 066b740e-326a-432d-b47b-8775ea0f189d | 70.5 |
 | block | Click | block | cb454391-910f-4d67-900a-27cc2523740c | 70.5 |
+
+## Eight more, from Gemini 4 hydrogen and Codex side by side
+
+On 2026-12-08 Gemini 4 hydrogen (through Antigravity, whose image tool then returned real transparency) and Codex (gpt-6.2-sol) were each given the same brief as the 37 above and the list of all 49 characters, and made ten sheets each at the same time. Both models scored the 20 blind, shuffled under neutral names. Hydrogen's ten averaged 86.4 from Codex and 78.4 from Gemini, Codex's 86.3 and 73.6; Hydrogen's matched the style and stayed readable at 48 px better, Codex's kept their frames steadier. The eight best that repeat neither each other nor the 49 were kept, processed as above; every one's frames overlap its resting frame by at least 90%.
+
+| Character | Name the model gave it | What it is | Model | Run | Mean blind score |
+| --- | --- | --- | --- | --- | --- |
+| clock | Ticker the Alarm Clock | an alarm clock | Gemini 4 hydrogen | 5836ac50-daf3-4dec-bea3-a28a15474b17 | 94.0 |
+| bee | Buzzy the Bumblebee | a bumblebee | Gemini 4 hydrogen | 5836ac50-daf3-4dec-bea3-a28a15474b17 | 91.0 |
+| lemon | Zest | a lemon | Codex (gpt-6.2-sol) | 906002da-9d9b-4aa7-8128-065652d913b2 | 91.0 |
+| koala | Kobi the Koala | a koala | Gemini 4 hydrogen | 5836ac50-daf3-4dec-bea3-a28a15474b17 | 89.0 |
+| sunflower | Sunny the Sunflower | a sunflower | Gemini 4 hydrogen | 5836ac50-daf3-4dec-bea3-a28a15474b17 | 87.5 |
+| lobster | Bobbin Jack | a lobster | Codex (gpt-6.2-sol) | 906002da-9d9b-4aa7-8128-065652d913b2 | 87.0 |
+| lamb | Clover | a lamb | Codex (gpt-6.2-sol) | 906002da-9d9b-4aa7-8128-065652d913b2 | 85.5 |
+| backpack | Tuck | a backpack | Codex (gpt-6.2-sol) | 906002da-9d9b-4aa7-8128-065652d913b2 | 84.0 |
