@@ -106,7 +106,8 @@ typedef struct {
     // not in the count at the top, and a tap on that count does not go to them.
     char muted[CONVERSATIONS][128];
     int muted_count;
-    char typed[65536];    // the message being typed
+    char typed[65536];    // the message being typed, in the open conversation (the others' kept as drafts)
+    bool draft_changed;   // typed and attached were swapped for another conversation's: the box is told
     char *said, *reply;   // what is being said now (always-on's live words), and the reply being spoken
     entry history[HISTORY];
     int count;
@@ -473,10 +474,45 @@ static void tell_all(app *a) {
     gp_link_send(a->link, 'G', json, (uint32_t)SDL_strlen(json));
 }
 
+// What is being typed, and the files picked to send with it, kept for each conversation while another
+// is open, as chat apps keep drafts: text typed in one goes to that one's agent however the
+// conversation is changed (a swipe, the list, the count of unseen replies).
+typedef struct { char who[128]; char *typed; char attached[8][1100], attached_name[8][128]; int attached_count; } draft;
+static draft *drafts[CONVERSATIONS];
+
+static draft *draft_of(const char *who, bool make) {
+    for (int i = 0; i < CONVERSATIONS; i++)
+        if (drafts[i] && !SDL_strcmp(drafts[i]->who, who)) return drafts[i];
+    for (int i = 0; make && i < CONVERSATIONS; i++)
+        if (!drafts[i]) {
+            drafts[i] = SDL_calloc(1, sizeof *drafts[i]);
+            if (drafts[i]) SDL_strlcpy(drafts[i]->who, who, sizeof drafts[i]->who);
+            return drafts[i];
+        }
+    return NULL;
+}
+
+// The open conversation's draft put away and `who`'s taken out, into the box to type in.
+static void swap_draft(app *a, const char *who) {
+    if (!SDL_strcmp(a->open, who)) return;
+    draft *out = (a->typed[0] || a->attached_count) ? draft_of(a->open, true) : draft_of(a->open, false);
+    if (out) {
+        SDL_free(out->typed), out->typed = SDL_strdup(a->typed);
+        SDL_memcpy(out->attached, a->attached, sizeof out->attached), SDL_memcpy(out->attached_name, a->attached_name, sizeof out->attached_name);
+        out->attached_count = a->attached_count;
+    }
+    draft *in = draft_of(who, false);
+    SDL_strlcpy(a->typed, in && in->typed ? in->typed : "", sizeof a->typed);
+    a->attached_count = in ? in->attached_count : 0;
+    if (in) SDL_memcpy(a->attached, in->attached, sizeof a->attached), SDL_memcpy(a->attached_name, in->attached_name, sizeof a->attached_name);
+    a->draft_changed = true;
+}
+
 // Shows the conversation `who`, its replies seen and its notification taken back, and sends to its
 // agent from now on (asked of the computer when connected, and again on connecting).
 static void open_conversation(app *a, const char *who) {
     bool was_all = is_all(a->open);
+    swap_draft(a, who);
     SDL_strlcpy(a->open, who, sizeof a->open);
     // (every conversation together: the computer counts the replies coming meanwhile as seen; none is
     // seen by opening it, nor is anything else told)
@@ -2036,7 +2072,8 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
     // (the name cut short, when long, to leave the count its room)
     bool to_next = false, quiet = key[0] && is_muted(a, key) && logo_of("muted");
     float d = small * 1.5f, badge_w = elsewhere ? SDL_max(d, gs_ui_text_width(ui, count_text, small) + 10) : 0, bell = quiet ? px + 8 : 0;
-    gs_rect name = { who.x, who.y, SDL_max(0, who.w - (elsewhere ? badge_w + 10 : 0) - bell), who.h };
+    float gap = px * 1.2f;  // (between the name and the count: a tap meant for the name opens the list, not the next conversation)
+    gs_rect name = { who.x, who.y, SDL_max(0, who.w - (elsewhere ? badge_w + gap : 0) - bell), who.h };
     float label_w = gs_ui_text(ui, name, label, px, gs_ui_hovered(ui, who) ? ACCENT : BRIGHT, -1);
     // (muted, on this device: a struck-through bell after its name)
     if (quiet) {
@@ -2045,12 +2082,14 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
     }
     if (elsewhere) {
         float w = badge_w;
-        gs_rect badge = { who.x + (quiet ? label_w : SDL_min(label_w, name.w)) + 10, who.y + (who.h - d) / 2, w, d };
+        gs_rect badge = { who.x + (quiet ? label_w : SDL_min(label_w, name.w)) + gap, who.y + (who.h - d) / 2, w, d };
         gs_ui_round(ui, badge, d / 2, ACCENT);
         gs_ui_text(ui, badge, count_text, small, BACKGROUND, 0);
         // (a tap on the count opens the next conversation with replies unseen, as the swipe goes)
         char next[128];
-        if (!preview && gs_ui_clicked(ui, gs_inset(badge, -8)) && next_unread(a, next, sizeof next)) open_conversation(a, next), to_next = true;
+        // (taken a little beyond it above, below and to the right, and not toward the name)
+        gs_rect hit = { badge.x, badge.y - 8, badge.w + 8, badge.h + 16 };
+        if (!preview && gs_ui_clicked(ui, hit) && next_unread(a, next, sizeof next)) open_conversation(a, next), to_next = true;
     }
     if (!preview && !to_next && gs_ui_clicked(ui, who)) {
         a->picking = true;
@@ -2138,6 +2177,7 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
             // (tucked away, what the character's line said shows in the empty box, when it is news)
             const char *placeholder = small_one && SDL_strcmp(now, "hold to talk") ? now : "type a message";
             // (on the phone, Enter starts a new line, as in phones' chat apps, and the send button sends)
+            if (a->draft_changed) gs_ui_edited(ui, "compose", a->typed, (int)SDL_strlen(a->typed)), a->draft_changed = false;
 #ifdef SDL_PLATFORM_ANDROID
             gs_ui_textarea_flags(ui, box, "compose", a->typed, sizeof a->typed, placeholder, GS_UI_ENTER_BREAKS);
 #else
