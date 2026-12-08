@@ -1511,6 +1511,28 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
     for (int best = 2; best >= 1; best--)
         for (int i = 0; i < count; i++)
             if (topic_rank(a, &all[i], typed) == best) shown[n++] = all[i];
+    // The order is kept while the list is open and the search unchanged: a message coming meanwhile
+    // would move the rows under the finger, and a tap meant for one open the next. One new since goes
+    // at the end.
+    static char kept[MOST][128], kept_for[64];
+    static int kept_n;
+    static Uint64 drawn_at;  // (newly open when it was not drawn just before)
+    if (SDL_GetTicks() - drawn_at > 250 || SDL_strcmp(kept_for, typed)) {
+        for (int i = 0; i < n; i++) SDL_strlcpy(kept[i], shown[i].who, sizeof kept[i]);
+        kept_n = n, SDL_strlcpy(kept_for, typed, sizeof kept_for);
+    } else {
+        static topic now[MOST];
+        int m = 0;
+        for (int k = 0; k < kept_n; k++)
+            for (int i = 0; i < n; i++)
+                if (!SDL_strcmp(shown[i].who, kept[k])) { now[m++] = shown[i]; break; }
+        for (int i = 0; i < n; i++) {
+            bool had = false;
+            for (int k = 0; k < kept_n && !had; k++) had = !SDL_strcmp(shown[i].who, kept[k]);
+            if (!had && m < MOST) now[m++] = shown[i];
+        }
+        SDL_memcpy(shown, now, (size_t)m * sizeof *now), n = m;
+    }
     gs_rect m = gs_ui_modal_begin(ui, area.w - 24, area.h * 0.85f);
     picker_area = m;
     gs_rect in = gs_inset(m, 12);
@@ -1523,7 +1545,6 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
     gs_ui_text(ui, head, "Conversations", px, DIM, -1);
     // (with a keyboard, the search field has it from the frame the list opens, however it was opened, so
     // typing searches at once; on the phone, where that would bring up the keyboard over the list, a tap does)
-    static Uint64 drawn_at;  // (newly open when it was not drawn just before)
 #ifndef SDL_PLATFORM_ANDROID
     if (SDL_GetTicks() - drawn_at > 250) gs_ui_focus(ui, "pick");
 #endif
