@@ -99,3 +99,7 @@ On 2026-12-08 Gemini 4 hydrogen (through Antigravity, whose image tool then retu
 | lobster | Bobbin Jack | a lobster | Codex (gpt-6.2-sol) | 906002da-9d9b-4aa7-8128-065652d913b2 | 87.0 |
 | lamb | Clover | a lamb | Codex (gpt-6.2-sol) | 906002da-9d9b-4aa7-8128-065652d913b2 | 85.5 |
 | backpack | Tuck | a backpack | Codex (gpt-6.2-sol) | 906002da-9d9b-4aa7-8128-065652d913b2 | 84.0 |
+
+## The people taken out
+
+The five human characters (girl, nori, sunday, zuri and grandma) were taken out on 2026-12-08: beside the animals and objects, drawn faces this close to real read as uncanny. Their sheets and the runs that made them are in this file's history; the hub gives the conversations that had them other characters.
