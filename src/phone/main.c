@@ -574,7 +574,58 @@ static char tapped[128];   // the conversation of a notification tapped, for the
 // frames come, the messages, the notifications shown and failed, and those left out as the user's own or
 // Panetone's, or as of a muted conversation.
 static SDL_AtomicInt behind_frames, behind_messages, behind_shown, behind_failed, behind_own, behind_muted;
-static char behind_note[200];  // that, until it reaches the computer
+static char behind_note[600];  // that, until it reaches the computer
+
+// Processor time by thread, for finding what spends the battery: each thread's user and system time
+// since the last look (from /proc/self/task, on Linux and Android), the busiest first, and the total.
+typedef struct { int n; int tid[128]; unsigned long long ticks[128]; Uint64 at; } cpu_mark;
+
+#if defined(SDL_PLATFORM_LINUX) || defined(SDL_PLATFORM_ANDROID)
+#include <dirent.h>
+#include <unistd.h>
+static void cpu_since(cpu_mark *m, char *out, size_t size) {
+    struct { char name[32]; unsigned long long d; } t[128];
+    int n = 0, tid[128];
+    unsigned long long now[128], total = 0;
+    DIR *dir = opendir("/proc/self/task");
+    for (struct dirent *e; dir && n < 128 && (e = readdir(dir));) {
+        if (e->d_name[0] == '.') continue;
+        char path[64], stat[512];
+        SDL_snprintf(path, sizeof path, "/proc/self/task/%s/stat", e->d_name);
+        FILE *f = fopen(path, "r");
+        size_t got = f ? fread(stat, 1, sizeof stat - 1, f) : 0;
+        if (f) fclose(f);
+        stat[got] = 0;
+        char *open = SDL_strchr(stat, '('), *close = SDL_strrchr(stat, ')');
+        unsigned long long utime = 0, stime = 0;
+        if (!open || !close || SDL_sscanf(close + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &utime, &stime) != 2) continue;
+        tid[n] = SDL_atoi(e->d_name), now[n] = utime + stime;
+        unsigned long long before = 0;
+        for (int k = 0; k < m->n; k++)
+            if (m->tid[k] == tid[n]) before = m->ticks[k];
+        SDL_snprintf(t[n].name, sizeof t[n].name, "%.*s", (int)(close - open - 1), open + 1);
+        t[n].d = now[n] >= before ? now[n] - before : 0, total += t[n].d;
+        n++;
+    }
+    if (dir) closedir(dir);
+    double tick = 1.0 / (double)sysconf(_SC_CLK_TCK);
+    Uint64 at = SDL_GetTicks();
+    int len = SDL_snprintf(out, size, "processor %.2f s in %.0f s:", (double)total * tick, m->at ? (double)(at - m->at) / 1000 : 0);
+    for (int shown = 0; shown < 5; shown++) {  // (the five busiest)
+        int best = -1;
+        for (int k = 0; k < n; k++)
+            if (t[k].d && (best < 0 || t[k].d > t[best].d)) best = k;
+        if (best < 0) break;
+        if (len > 0 && (size_t)len < size) len += SDL_snprintf(out + len, size - (size_t)len, " %s %.2f", t[best].name, (double)t[best].d * tick);
+        t[best].d = 0;
+    }
+    m->n = n, m->at = at;
+    SDL_memcpy(m->tid, tid, sizeof(int) * (size_t)n), SDL_memcpy(m->ticks, now, sizeof(unsigned long long) * (size_t)n);
+}
+#else
+static void cpu_since(cpu_mark *m, char *out, size_t size) { (void)m; SDL_strlcpy(out, "", size); }
+#endif
+static cpu_mark minute_cpu, behind_cpu;
 
 // A frame come: the app's loop, which may be waiting long while nothing moves, is woken for it, once
 // until it has run (an event, posted from the link's thread).
@@ -3004,9 +3055,11 @@ int main(int argc, char **argv) {
         else why_touched++;
         if (!counted_at) counted_at = SDL_GetTicks();
         if (SDL_GetTicks() - counted_at >= 60000 && !SDL_GetAtomicInt(&behind) && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN) {  // (not behind other apps, where it would wake the radio each minute)
-            char line[400];
-            int n = SDL_snprintf(line, sizeof line, "frames in the last minute: %d (lively %d, thinking %d, soon after a touch %d, resting %d; the interface asked for %d; woken by the computer %d); now holding %d pressing %d mood %d swipe %d/%d countdown %.1f speech left %.2f mic %d, interface wait %d",
-                                 frames_drawn, why_lively, why_thinking, why_touched, why_resting, why_ui, why_woken, a.holding, a.pressing, (int)a.mood, sw.settling, sw.axis, a.left, speech_left(&a), a.always && a.mic, ui_wait);
+            char line[800];
+            char cpu[300];
+            cpu_since(&minute_cpu, cpu, sizeof cpu);
+            int n = SDL_snprintf(line, sizeof line, "frames in the last minute: %d (lively %d, thinking %d, soon after a touch %d, resting %d; the interface asked for %d; woken by the computer %d); now holding %d pressing %d mood %d swipe %d/%d countdown %.1f speech left %.2f mic %d, interface wait %d; %s",
+                                 frames_drawn, why_lively, why_thinking, why_touched, why_resting, why_ui, why_woken, a.holding, a.pressing, (int)a.mood, sw.settling, sw.axis, a.left, speech_left(&a), a.always && a.mic, ui_wait, cpu);
             gp_link_send(a.link, 'D', line, (uint32_t)n);
             frames_drawn = why_lively = why_thinking = why_touched = why_resting = why_ui = why_woken = 0, counted_at = SDL_GetTicks();
         }
@@ -3017,6 +3070,8 @@ int main(int argc, char **argv) {
                 if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_MOUSE_WHEEL) input_at = SDL_GetTicks();
                 // Leaving the app ends what is being said; coming back, the connection is made again.
                 if (e.type == SDL_EVENT_DID_ENTER_BACKGROUND) {
+                    char unused[300];
+                    cpu_since(&behind_cpu, unused, sizeof unused);  // (counted from here)
                     stop_holding(&a);
                     SDL_SetAtomicInt(&behind, 1);
                     a.to_read_count = 0;  // (what came while in front and was not read yet is not read later)
@@ -3031,9 +3086,13 @@ int main(int argc, char **argv) {
                 if (e.type == SDL_EVENT_WILL_ENTER_FOREGROUND) {
                     SDL_SetAtomicInt(&behind, 0);
                     back_at = SDL_GetTicksNS(), back_event = e.common.timestamp;
-                    SDL_snprintf(behind_note, sizeof behind_note, "while behind: %d frames, %d messages, %d notified, %d failed to notify, %d the user's or Panetone's, %d muted",
+                    char cpu[300];
+                    cpu_since(&behind_cpu, cpu, sizeof cpu);
+                    char unused[300];
+                    cpu_since(&minute_cpu, unused, sizeof unused);  // (the next minute's counted from here, not from before)
+                    SDL_snprintf(behind_note, sizeof behind_note, "while behind: %d frames, %d messages, %d notified, %d failed to notify, %d the user's or Panetone's, %d muted; %s",
                                  SDL_SetAtomicInt(&behind_frames, 0), SDL_SetAtomicInt(&behind_messages, 0), SDL_SetAtomicInt(&behind_shown, 0),
-                                 SDL_SetAtomicInt(&behind_failed, 0), SDL_SetAtomicInt(&behind_own, 0), SDL_SetAtomicInt(&behind_muted, 0));
+                                 SDL_SetAtomicInt(&behind_failed, 0), SDL_SetAtomicInt(&behind_own, 0), SDL_SetAtomicInt(&behind_muted, 0), cpu);
                     if (a.link) gp_link_set_background(a.link, false);
                 }
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
