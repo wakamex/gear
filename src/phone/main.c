@@ -1478,6 +1478,9 @@ static const char *hint(app *a, char *buf, size_t size) {
     if (!a->link) return "set up the computer in settings";
     if (st == GP_CONNECTING) return SDL_snprintf(buf, size, "%s…", why), buf;
     if (st == GP_FAILED) return SDL_snprintf(buf, size, "%s", why), buf;
+    // (a file going up before its message, which comes back shown once all of it has gone)
+    size_t queued = gp_link_queued(a->link);
+    if (queued > 64 * 1024) return SDL_snprintf(buf, size, "sending: %.1f MB to go", (double)queued / (1024 * 1024)), buf;
     if (a->always) {
         if (a->mood == SPEAKING && read_elsewhere(a)) return SDL_snprintf(buf, size, "reading %s: talk or tap to stop", read_in(a)), buf;
         if (a->mood == SPEAKING) return "speaking: talk or tap to stop";
@@ -3042,6 +3045,7 @@ int main(int argc, char **argv) {
             float c = SDL_fmodf((float)(SDL_GetTicks() - start) / 1000.0f, 4.1f);
             wait = (int)(1000 * (c < 0.14f ? 0.14f - c : 4.1f - c)) + 1;
         }
+        if (a.link && gp_link_queued(a.link)) wait = SDL_min(wait, 250);  // (how much of a file is left to send, kept current)
         int ui_wait = gs_ui_wait_ms(ui);
         bool ui_asked = ui_wait >= 0 && ui_wait < wait;
         if (ui_asked) wait = SDL_max(ui_wait, 1);

@@ -350,6 +350,13 @@ bool gp_link_host_key(gp_link *l, char *out, size_t size) {
     return have;
 }
 
+size_t gp_link_queued(gp_link *l) {
+    SDL_LockMutex(l->lock);
+    size_t n = l->out_len;
+    SDL_UnlockMutex(l->lock);
+    return n;
+}
+
 void gp_link_send(gp_link *l, char type, const void *data, uint32_t len) {
     SDL_LockMutex(l->lock);
     size_t need = l->out_len + 5 + len;

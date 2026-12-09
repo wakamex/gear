@@ -36,6 +36,8 @@ void gp_link_reconnect(gp_link *l);
 // The server's key as seen, once connected: to pin it when it was learned.
 bool gp_link_host_key(gp_link *l, char *out, size_t size);
 void gp_link_send(gp_link *l, char type, const void *data, uint32_t len);
+// The bytes sent and not yet taken by the connection (a large file going up, on a slow network).
+size_t gp_link_queued(gp_link *l);
 // The next frame from the server, or false when none has come. SDL_free *data.
 bool gp_link_take(gp_link *l, char *type, char **data, uint32_t *len);
 // Whether the app is behind other apps, told to the computer now and on each connection ('B').
