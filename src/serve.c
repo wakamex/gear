@@ -6,6 +6,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 #endif
@@ -37,7 +38,7 @@ enum { LOG = 1000 };
 
 // A client: the phone, or the desktop's app, each connected to the hub at once. Its frames are read on
 // a thread of its own from `from`; `closed` once its input ends.
-enum { CLIENTS = 8 };
+enum { CLIENTS = 8, CLIENT_STALL_S = 5 };
 typedef struct {
     void *server;
     int index;
@@ -45,6 +46,7 @@ typedef struct {
     int fd;              // the hub's connection to it, or -1
     SDL_Thread *reader;
     bool live, closed;
+    bool stalled;        // it stopped taking what is sent (a phone's connection lost unseen): nothing more goes to it
     bool background;     // its app is behind others: new replies go to it as text, not spoken
     bool always;         // it asked for always-on listening
     Uint64 used;         // when it last talked, typed or asked for speech
@@ -105,10 +107,17 @@ static void send_frame(server *s, char type, const void *data, Uint32 len) {
     SDL_LockMutex(s->out);
     for (int i = 0; i < CLIENTS; i++) {
         client *c = &s->clients[i];
-        if (!c->out || (voice_frame(type) ? i != s->talker : s->only >= 0 ? i != s->only : i == s->skip)) continue;
-        fwrite(head, 1, 5, c->out);
-        if (len) fwrite(data, 1, len, c->out);
-        fflush(c->out);
+        if (!c->out || c->stalled || (voice_frame(type) ? i != s->talker : s->only >= 0 ? i != s->only : i == s->skip)) continue;
+        // (a client that takes nothing for CLIENT_STALL_S, its connection gone without a word, is cut off
+        // rather than holding up the hub, whose every thread waits for this lock: its reader then ends it)
+        bool ok = fwrite(head, 1, 5, c->out) == 5 && (!len || fwrite(data, 1, len, c->out) == len) && fflush(c->out) == 0;
+        if (!ok) {
+            c->stalled = true;
+            SDL_Log("client %d stopped taking what is sent: cut off", i);
+#ifndef _WIN32
+            if (c->fd >= 0) shutdown(c->fd, SHUT_RDWR);
+#endif
+        }
     }
     SDL_UnlockMutex(s->out);
 }
@@ -962,7 +971,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
             return 1;
         }
     } else {
-        s.clients[0] = (client){ &s, 0, fdopen(dup(1), "wb"), stdin, -1, NULL, true, false, false, false, 0 };
+        s.clients[0] = (client){ &s, 0, fdopen(dup(1), "wb"), stdin, -1, NULL, true, false, false, false, false, 0 };
         s.talker = 0;
     }
     dup2(2, 1);
@@ -1047,7 +1056,9 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
             else if (fd >= 0) {
                 client *c = &s.clients[i];
                 SDL_LockMutex(s.out);
-                *c = (client){ &s, i, fdopen(dup(fd), "wb"), fdopen(dup(fd), "rb"), fd, NULL, true, false, false, false, SDL_GetTicks() };
+                struct timeval stall = { CLIENT_STALL_S, 0 };
+                setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stall, sizeof stall);
+                *c = (client){ &s, i, fdopen(dup(fd), "wb"), fdopen(dup(fd), "rb"), fd, NULL, true, false, false, false, false, SDL_GetTicks() };
                 SDL_UnlockMutex(s.out);
                 c->reader = SDL_CreateThread(read_frames, "gear-hub-in", c);
                 if (s.talker < 0) use_voice(&s, i);
