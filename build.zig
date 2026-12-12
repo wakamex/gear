@@ -49,7 +49,8 @@ pub fn build(b: *std.Build) void {
     // On Android only the phone app: libmain.so, which SDL's activity loads and runs main() from.
     if (target.result.abi.isAndroid()) {
         const android_ndk = b.option([]const u8, "android_ndk", "Android NDK root, for building for Android") orelse @panic("-Dandroid_ndk=PATH is needed to build for Android");
-        const gesso_dep = b.dependency("gesso", .{ .target = target, .optimize = optimize, .android_ndk = android_ndk });
+        // (with gesso's video modules, for playing the videos agents attach)
+        const gesso_dep = b.dependency("gesso", .{ .target = target, .optimize = optimize, .video = true, .android_ndk = android_ndk });
         const mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .strip = optimize != .debug, .pic = true });
         // The commit it was built from, given by tools/android-apk, which the app shows in its top line.
         const build_name = b.option([]const u8, "build", "The commit this is built from (tools/android-apk)");
@@ -67,7 +68,7 @@ pub fn build(b: *std.Build) void {
         return;
     }
     const echo = b.option(bool, "echo", "Give gs_voice WebRTC's echo canceller, for playing replies through loudspeakers") orelse false;
-    const gesso = b.dependency("gesso", .{ .target = target, .optimize = optimize, .echo = echo }).artifact("gesso");
+    const gesso = b.dependency("gesso", .{ .target = target, .optimize = optimize, .echo = echo, .video = true }).artifact("gesso");
     const gpu = b.option(enum { none, vulkan }, "gpu", "Run the models on a GPU where one is usable, else on the CPU (default vulkan)") orelse .vulkan;
     const glslc = b.option([]const u8, "glslc", "The glslc shader compiler, for -Dgpu=vulkan (default: glslc on the PATH)") orelse "glslc";
     const hearsay = b.dependency("hearsay", .{ .target = target, .optimize = optimize, .parakeet = true, .pockettts = true, .silero = true, .gpu = gpu, .glslc = glslc }).artifact("hearsay");

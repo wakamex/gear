@@ -9,6 +9,7 @@
 #include "gs_background.h"
 #include "gs_image.h"
 #include "gs_jobs.h"
+#include "gs_movie.h"
 #include "gs_json.h"
 #include "gs_notify.h"
 #include "gs_mix.h"
@@ -75,6 +76,7 @@ typedef struct {
     bool compact;         // the character tucked away, small at the left of the box to type in
     char *viewing;        // a table shown at its full size over the rest (its Markdown), or NULL
     bool viewing_picture; // `viewing` is a picture's path instead, shown whole
+    bool viewing_video;   // or a video's, played (the_video)
     char viewing_name[256]; // that picture's file name, offered when it is saved
     // Files to send with the next message, picked with the system's file dialog: where each is, and its name
     char attached[8][1100], attached_name[8][128];
@@ -820,6 +822,8 @@ static void say_again(app *a, const entry *e) {
 
 // ---- Pictures ----
 
+static float px, small;  // (the text's sizes, given below with the platform's own)
+
 static SDL_Window *main_window;  // (for the file dialogs)
 
 // The pictures attached to messages, asked of the computer ('I') the first time one is drawn, come in
@@ -850,6 +854,38 @@ static void ask_picture(app *a, const char *path) {
     gp_link_send(a->link, 'I', path, (uint32_t)SDL_strlen(path));
 }
 
+// A message's file is a video (an MP4, played with gesso's movie player) rather than a picture.
+static bool is_video(const char *name) {
+    const char *dot = SDL_strrchr(name, '.');
+    return dot && !SDL_strcasecmp(dot, ".mp4");
+}
+
+// The one video being watched: asked of the computer only when its row is tapped, since a video can
+// be tens of MB on a phone's data, its bytes kept while its view is open and let go when it closes.
+static struct {
+    char path[1100], name[256];
+    void *bytes;
+    size_t len;
+    gs_movie *movie;
+    bool sounding, failed;
+} the_video;
+
+static void close_video(void) {
+    if (the_video.sounding) gs_mix_remove(gs_movie_render, the_video.movie);
+    if (the_video.movie) gs_movie_free(the_video.movie);
+    SDL_free(the_video.bytes);
+    SDL_zero(the_video);
+}
+
+static void watch_video(app *a, const char *path, const char *name) {
+    close_video();
+    SDL_strlcpy(the_video.path, path, sizeof the_video.path), SDL_strlcpy(the_video.name, name, sizeof the_video.name);
+    if (a->link && gp_link_status(a->link, NULL, 0) == GP_OPEN) gp_link_send(a->link, 'I', path, (uint32_t)SDL_strlen(path));
+    SDL_free(a->viewing), a->viewing = SDL_strdup(path), a->viewing_video = true, a->viewing_picture = false;
+}
+
+static SDL_Renderer *avatar_ren;
+
 // A piece of a picture come: kept until the last, which puts it in the cache.
 static void picture_piece(app *a, const char *data, uint32_t len, bool last) {
     size_t name = SDL_strnlen(data, len);
@@ -860,6 +896,15 @@ static void picture_piece(app *a, const char *data, uint32_t len, bool last) {
     if (!more) return;
     coming = more, SDL_memcpy(coming + coming_len, data + name + 1, len - name - 1), coming_len += len - name - 1;
     if (!last) return;
+    // (the video asked for: opened to play, its bytes kept for the movie to read)
+    if (!SDL_strcmp(coming, the_video.path) && !the_video.bytes) {
+        the_video.len = coming_len - name - 1, the_video.bytes = SDL_malloc(the_video.len ? the_video.len : 1);
+        if (the_video.bytes) SDL_memcpy(the_video.bytes, coming + name + 1, the_video.len);
+        the_video.movie = the_video.bytes ? gs_movie_open(the_video.bytes, the_video.len, avatar_ren, gs_mix_rate()) : NULL;
+        the_video.failed = !the_video.movie;
+        SDL_free(coming), coming = NULL, coming_len = 0;
+        return;
+    }
     if (pictures && had_count < (int)SDL_arraysize(had_pictures) && gs_images_put(pictures, coming, coming + name + 1, coming_len - name - 1))
         had_pictures[had_count++] = SDL_murmur3_32(coming, name, 0);
     // (the messages with it laid out again, now at its size)
@@ -876,6 +921,22 @@ static float message_pictures(gs_ui *ui, app *a, const entry *e, float x, float 
     for (const char *f = e->files, *tab, *end; f && (tab = SDL_strchr(f, '\t')) && (end = SDL_strchr(tab, '\n')); f = end + 1) {
         char path[1100];
         SDL_snprintf(path, sizeof path, "%.*s", (int)(tab - f), f);
+        // A video: a row to tap, which fetches and plays it.
+        char name[256];
+        SDL_snprintf(name, sizeof name, "%.*s", (int)(end - tab - 1), tab + 1);
+        if (is_video(name)) {
+            gs_rect r = { x, y + h, w, px * 2.2f };
+            if (draw) {
+                gs_ui_round(ui, r, 6, RAISED);
+                gs_ui_outline(ui, r, 6, 1, live_controls && gs_ui_hovered(ui, r) ? ACCENT : BORDER);
+                char label[300];
+                SDL_snprintf(label, sizeof label, "\u25b6  play %s", name);
+                gs_ui_text(ui, gs_inset(r, 8), label, px, TEXT, -1);
+                if (live_controls && gs_ui_clicked(ui, r)) watch_video(a, path, name);
+            }
+            h += r.h + 6;
+            continue;
+        }
         int pw, ph;
         if (!pictures || !have_picture(path)) {
             if (pictures) ask_picture(a, path);
@@ -1361,7 +1422,6 @@ static SDL_Texture *logo_of(const char *harness) {
 // Each frame of a character is loaded the first time it is drawn (frame_of), not all on starting: with
 // dozens of characters, every frame at once would take some 200 MB of a phone's graphics memory, and
 // the settings' grid of characters, which draws only their resting frames, would wait for all of them.
-static SDL_Renderer *avatar_ren;
 
 static SDL_Texture *frame_of(int i, int k) {
     if (i < 0 || i >= AVATARS || !avatar_ren) return NULL;
@@ -1935,6 +1995,52 @@ static void table_screen(gs_ui *ui, app *a, gs_rect area) {
     gs_rect head = gs_cut_top(&r, px * 2.2f);
     gs_rect close = gs_cut_right(&head, gs_ui_text_width(ui, "close", px) + 16);
     gs_ui_text(ui, close, "close", px, gs_ui_hovered(ui, close) ? ACCENT : TEXT, 1);
+    // A video: played and paused by a tap on it, with where it is and how long it is under it, and saved
+    // as a picture is. Its bytes come only now, and how much has come shows until they all have.
+    if (a->viewing_video) {
+        gs_cut_right(&head, 8);
+        gs_rect save = gs_cut_right(&head, gs_ui_text_width(ui, "save", px) + 16);
+        gs_ui_text(ui, save, "save", px, the_video.bytes && gs_ui_hovered(ui, save) ? ACCENT : the_video.bytes ? TEXT : DIM, 1);
+        if (the_video.bytes && gs_ui_clicked(ui, save)) {
+            picture_copy *c = SDL_malloc(sizeof *c);
+            *c = (picture_copy){ SDL_malloc(the_video.len), the_video.len };
+            if (c->bytes) {
+                SDL_memcpy(c->bytes, the_video.bytes, the_video.len);
+                SDL_SetAtomicInt(&picture_saved, 0);
+                SDL_DialogFileFilter kind = { "MP4 video", "mp4" };
+                SDL_ShowSaveFileDialog(save_picture, c, main_window, &kind, 1, the_video.name);
+            } else SDL_free(c);
+        }
+        gs_movie *m = the_video.movie;
+        char status[160];
+        int saved = SDL_GetAtomicInt(&picture_saved);
+        if (saved == 1) SDL_strlcpy(status, "saved", sizeof status);
+        else if (saved == 2) SDL_strlcpy(status, "could not save it", sizeof status);
+        else if (the_video.failed) SDL_strlcpy(status, "this video is not one the app can play (H.264 MP4)", sizeof status);
+        else if (!m) SDL_snprintf(status, sizeof status, "loading: %.1f MB come", coming && !SDL_strcmp(coming, the_video.path) ? (double)coming_len / (1024 * 1024) : 0.0);
+        else {
+            int now = (int)gs_movie_position(m), all = (int)gs_movie_length(m);
+            SDL_snprintf(status, sizeof status, "%d:%02d / %d:%02d, tap to %s", now / 60, now % 60, all / 60, all % 60, gs_movie_playing(m) ? "pause" : "play");
+        }
+        gs_ui_text(ui, head, status, small, saved == 2 || the_video.failed ? OVER : DIM, -1);
+        gs_cut_top(&r, 6);
+        if (m) {
+            int vw, vh;
+            gs_movie_size(m, &vw, &vh);
+            float scale = vw > 0 && vh > 0 ? SDL_min(r.w / vw, r.h / vh) : 1, s = gs_ui_scale(ui);
+            gs_rect pic = { r.x + (r.w - vw * scale) / 2, r.y + (r.h - vh * scale) / 2, vw * scale, vh * scale };
+            gs_movie_draw(m, (SDL_FRect){ pic.x * s, pic.y * s, pic.w * s, pic.h * s });
+            if (gs_ui_clicked(ui, pic)) {
+                bool play = !gs_movie_playing(m);
+                if (play && gs_movie_has_sound(m) && !the_video.sounding) gs_mix_add(gs_movie_render, m), the_video.sounding = true;
+                gs_movie_play(m, play);
+            }
+            if (gs_movie_playing(m) || gs_movie_waiting(m)) gs_ui_wake(ui, 16);
+        } else if (!the_video.failed) gs_ui_wake(ui, 250);  // (how much has come, kept current)
+        if (gs_ui_clicked(ui, close) || gs_ui_key(ui, SDLK_ESCAPE, 0) || gs_ui_key(ui, SDLK_AC_BACK, 0))
+            close_video(), SDL_free(a->viewing), a->viewing = NULL, a->viewing_video = false, SDL_SetAtomicInt(&picture_saved, 0);
+        return;
+    }
     // (a picture whole: pinched, scrolled or clicked to zoom, and closed by a tap beside it too)
     if (a->viewing_picture) {
         gs_cut_right(&head, 8);
@@ -3252,7 +3358,7 @@ int main(int argc, char **argv) {
             // (its controls there, such as settings, would take the clicks meant for the table's).
             if (!a.viewing) talk_screen(ui, &a, sw.off != 0 ? shifted(area, sw.axis, sw.off) : area, t, a.open);
             char *clicked = gp_rich_take_table();
-            if (clicked) SDL_free(a.viewing), a.viewing = clicked, a.viewing_picture = false, a.view_x = a.view_y = 0, went_down = false;
+            if (clicked) close_video(), SDL_free(a.viewing), a.viewing = clicked, a.viewing_picture = a.viewing_video = false, a.view_x = a.view_y = 0, went_down = false;
             if (a.viewing) table_screen(ui, &a, area);
             // A press is on the character only where it went down, not where the pointer was last.
             bool on_character = went_down && !a.picking && !a.viewing && gs_rect_contains(character_area, press_x, press_y);
