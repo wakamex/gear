@@ -73,6 +73,8 @@ typedef struct {
     int read;             // which new messages are read aloud: READ_REPLIES, READ_OPEN or READ_ALL
     float volume;         // of what the app plays, 0 to 2 (kept here, for this device)
     float text_size;      // the text's size against the platform's own, 0.7 to 1.6 (kept here, for this device)
+    bool debug;           // every touch, key, keyboard call and the box's text sent to phone-debug.log as they come
+                          // ("debug=1" in settings.txt, for finding a fault: they cost the phone's processor)
     bool compact;         // the character tucked away, small at the left of the box to type in
     char *viewing;        // a table shown at its full size over the rest (its Markdown), or NULL
     bool viewing_picture; // `viewing` is a picture's path instead, shown whole
@@ -187,6 +189,7 @@ static void load_settings(app *a) {
         else if (!SDL_strcmp(line, "read")) a->read = SDL_clamp(SDL_atoi(v), 0, 2);
         else if (!SDL_strcmp(line, "volume")) a->volume = SDL_clamp((float)SDL_atof(v), 0, 2);
         else if (!SDL_strcmp(line, "text_size")) a->text_size = SDL_clamp((float)SDL_atof(v), 0.7f, 1.6f);
+        else if (!SDL_strcmp(line, "debug")) a->debug = *v == '1';
         else if (!SDL_strcmp(line, "compact")) a->compact = *v == '1';
         else if (!SDL_strcmp(line, "avatar")) SDL_strlcpy(a->avatar, v, sizeof a->avatar);
         else if (!SDL_strcmp(line, "open")) SDL_strlcpy(a->open, v, sizeof a->open);
@@ -197,7 +200,7 @@ static void load_settings(app *a) {
 static void save_settings(app *a) {
     char path[1100], text[920];
     settings_path(a, path, sizeof path, "settings.txt");
-    SDL_snprintf(text, sizeof text, "host=%s\nuser=%s\nport=%s\nhost_key=%s\nalways=%d\navatar=%s\nopen=%s\nread=%d\nvolume=%.2f\ncompact=%d\ntext_size=%.2f\n", a->host, a->user, a->port, a->host_key, a->always, a->avatar, a->open, a->read, a->volume, a->compact, a->text_size);
+    SDL_snprintf(text, sizeof text, "host=%s\nuser=%s\nport=%s\nhost_key=%s\nalways=%d\navatar=%s\nopen=%s\nread=%d\nvolume=%.2f\ncompact=%d\ntext_size=%.2f\n%s", a->host, a->user, a->port, a->host_key, a->always, a->avatar, a->open, a->read, a->volume, a->compact, a->text_size, a->debug ? "debug=1\n" : "");
     SDL_SaveFile(path, text, SDL_strlen(text));
 }
 
@@ -2355,7 +2358,7 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
             static size_t was_len;
             int from = 0, to = 0;
             gs_ui_textarea_selection(ui, "compose", &from, &to);
-            if (typing && (from != was_from || to != was_to || SDL_strlen(a->typed) != was_len) && a->link) {
+            if (a->debug && typing && (from != was_from || to != was_to || SDL_strlen(a->typed) != was_len) && a->link) {
                 char line[4200];
                 SDL_snprintf(line, sizeof line, "compose from=%d to=%d len=%d text=%s", from, to, (int)SDL_strlen(a->typed), a->typed);
                 gp_link_send(a->link, 'D', line, (uint32_t)SDL_strlen(line));
@@ -2472,6 +2475,9 @@ typedef struct {
     float from, to, ms;
     Uint64 began;
     char next[128];          // the conversation it lands on, when it goes on
+    // The conversations beside the open one, before ([0]) and after ([1]), found once as the swipe
+    // starts rather than on each move of the finger, as finding them reads every message kept ("" for none)
+    char around[2][128];
 } swipe;
 
 // The conversation `step` from the open one in the list (1 the next, -1 the one before).
@@ -2507,11 +2513,12 @@ static void swipe_move(swipe *w, app *a, float x, float y, gs_rect area) {
         if (SDL_sqrtf(dx * dx + dy * dy) < SWIPE_SLOP) return;
         w->axis = SDL_fabsf(dx) >= SDL_fabsf(dy) ? 1 : 2;
         w->size = w->axis == 1 ? area.w : area.h;
+        for (int k = 0; k < 2; k++)
+            if (!beside(a, k ? 1 : -1, w->around[k], sizeof w->around[k])) w->around[k][0] = 0;
     }
     float raw = w->axis == 1 ? dx : dy;
     raw -= raw < 0 ? -SWIPE_SLOP : SWIPE_SLOP;  // (from where it was taken for a swipe, so it does not jump)
-    char next[128];
-    w->off = beside(a, raw < 0 ? 1 : -1, next, sizeof next) ? SDL_clamp(raw, -w->size, w->size) : rubber(raw, w->size);
+    w->off = w->around[raw < 0][0] ? SDL_clamp(raw, -w->size, w->size) : rubber(raw, w->size);
     if (w->samples == SAMPLES) SDL_memmove(w->pos, w->pos + 1, sizeof w->pos - sizeof *w->pos), SDL_memmove(w->at, w->at + 1, sizeof w->at - sizeof *w->at), w->samples--;
     w->pos[w->samples] = raw, w->at[w->samples] = (float)SDL_GetTicks() / 1000.0f, w->samples++;
 }
@@ -2533,7 +2540,8 @@ static void swipe_up(swipe *w, app *a) {
     if (w->samples >= 2 && first < w->samples - 1 && w->at[w->samples - 1] > w->at[first])
         speed = (w->pos[w->samples - 1] - w->pos[first]) / (w->at[w->samples - 1] - w->at[first]);
     int step = w->off < 0 ? 1 : -1;
-    bool has = beside(a, step, w->next, sizeof w->next);
+    SDL_strlcpy(w->next, w->around[step > 0], sizeof w->next);
+    bool has = w->next[0] != 0;
     bool fling = SDL_fabsf(w->off) > FLING_DISTANCE && SDL_fabsf(speed) > FLING_SPEED && (speed < 0) == (w->off < 0);
     bool on = has && (fling || SDL_fabsf(w->off) > w->size / 2);
     settle(w, on ? -step * w->size : 0, fling ? SDL_fabsf(speed) : 0);
@@ -2865,6 +2873,7 @@ static void window_points(SDL_Window *win, gs_ui *ui, float x, float y, float *p
 static char debug_buf[16384];
 static size_t debug_len;
 static Uint64 debug_until;
+static bool debugging;  // the app's debug setting, for the event log
 
 static void debug_line(const char *line) {
     if (SDL_GetTicks() > debug_until) return;
@@ -2874,6 +2883,7 @@ static void debug_line(const char *line) {
 
 static void debug_event(const SDL_Event *e) {
     bool press = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_FINGER_DOWN;
+    if (!debugging) return;
     if (press || e->type == SDL_EVENT_MOUSE_BUTTON_UP || e->type == SDL_EVENT_FINGER_UP) debug_until = SDL_GetTicks() + 4000;
     char line[300];
     double t = (double)e->common.timestamp / 1e9;
@@ -2964,6 +2974,7 @@ int main(int argc, char **argv) {
     SDL_strlcpy(a.dir, pref ? pref : "", sizeof a.dir);
     SDL_free(pref);
     load_settings(&a);
+    debugging = a.debug;
     bool keyed = load_key(&a);
     if (!shot) {
         load_history(&a), load_unread(&a), load_muted(&a);
@@ -3049,7 +3060,7 @@ int main(int argc, char **argv) {
     // cancelling, before the computer's.
     SDL_SetHint(SDL_HINT_ANDROID_AAUDIO_INPUT_PRESET, "7");
     char ime[1024];
-    gs_android_keyboard_log(ime, sizeof ime);  // (the first call starts recording the keyboard's calls)
+    if (a.debug) gs_android_keyboard_log(ime, sizeof ime);  // (the first call starts recording the keyboard's calls)
 #endif
     SDL_PropertiesID p = SDL_CreateProperties();
     SDL_SetStringProperty(p, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "gear");
@@ -3127,7 +3138,7 @@ int main(int argc, char **argv) {
         if (bytes) gs_images_put(pictures, path, bytes, n), had_pictures[had_count++] = SDL_murmur3_32(path, SDL_strlen(path), 0), SDL_free(bytes);
     }
     if (shot && !SDL_strcmp(argv[3], "type")) SDL_strlcpy(a.typed, "Can you check whether the phone build passed, and if it did, install it on the PC too?", sizeof a.typed), gs_ui_focus(ui, "compose");
-    if (shot && !SDL_strcmp(argv[3], "swipe")) sw.axis = 1, sw.size = 400, sw.off = -170;  // (40% of the way to the next)
+    if (shot && !SDL_strcmp(argv[3], "swipe")) sw.axis = 1, sw.size = 400, sw.off = -170, beside(&a, 1, sw.around[1], sizeof sw.around[1]);  // (40% of the way to the next)
     Uint64 typed_at = 0, frame_at = 0;  // (in ns: the frame's first key event, and when the frame took it)
     bool space_talking = false;  // Space is held to talk
     float drag_x = 0, drag_y = 0;  // where the finger or mouse was, for dragging a table at full size
@@ -3137,7 +3148,17 @@ int main(int argc, char **argv) {
         // speaking, listening, a swipe, a countdown, speech playing, the interface's own scrolling and
         // caret); ten times a second while it thinks or soon after a touch; and otherwise only to blink,
         // woken by any frame from the computer.
-        SDL_SetAtomicInt(&woken, 0);
+        // (whether the computer's frame woke the wait just ended, for the minute's count below)
+        int was_woken = SDL_SetAtomicInt(&woken, 0);
+        // The speaker's stream closed after 10 s with nothing to play, and opened again when there is: an
+        // open one is fed silence all the while, which keeps the phone's audio hardware awake and its
+        // processor from sleeping. (Kept open while listening, whose echo cancelling reads what plays.)
+        static bool sound_open = true;
+        static Uint64 sound_at;
+        if (speech_left(&a) > 0 || a.saying || a.mood == SPEAKING || a.mic || a.always || the_video.sounding) {
+            sound_at = SDL_GetTicks();
+            if (!sound_open) sound_open = gs_mix_open(MIX_RATE);
+        } else if (sound_open && SDL_GetTicks() - sound_at > 10000) gs_mix_close(), sound_open = false;
         bool lively = a.holding || a.pressing || a.mood == LISTENING || a.mood == SPEAKING || sw.settling || sw.axis || a.left >= 0 || speech_left(&a) > 0 ||
                       (a.always && a.mic);
         resting = !lively && a.mood != THINKING && SDL_GetTicks() - input_at > 30000;
@@ -3155,14 +3176,17 @@ int main(int argc, char **argv) {
         int ui_wait = gs_ui_wait_ms(ui);
         bool ui_asked = ui_wait >= 0 && ui_wait < wait;
         if (ui_asked) wait = SDL_max(ui_wait, 1);
-        // (frames drawn each minute and why, to phone-debug.log, for what keeps the screen being drawn)
+        // (frames drawn each minute and why, to phone-debug.log, for what keeps the screen being drawn: in
+        // front only, where frames are drawn; behind other apps the loop goes on drawing nothing)
         static int frames_drawn, why_lively, why_thinking, why_touched, why_resting, why_ui, why_woken;
         static Uint64 counted_at;
-        frames_drawn++, why_ui += ui_asked, why_woken += SDL_GetAtomicInt(&woken);
-        if (lively) why_lively++;
-        else if (resting) why_resting++;
-        else if (a.mood == THINKING) why_thinking++;
-        else why_touched++;
+        if (!SDL_GetAtomicInt(&behind)) {
+            frames_drawn++, why_ui += ui_asked, why_woken += was_woken;
+            if (lively) why_lively++;
+            else if (resting) why_resting++;
+            else if (a.mood == THINKING) why_thinking++;
+            else why_touched++;
+        }
         if (!counted_at) counted_at = SDL_GetTicks();
         if (SDL_GetTicks() - counted_at >= 60000 && !SDL_GetAtomicInt(&behind) && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN) {  // (not behind other apps, where it would wake the radio each minute)
             char line[800];
@@ -3198,6 +3222,8 @@ int main(int argc, char **argv) {
                     back_at = SDL_GetTicksNS(), back_event = e.common.timestamp;
                     char cpu[300];
                     cpu_since(&behind_cpu, cpu, sizeof cpu);
+                    // (the minute's count starts again from here, rather than taking in the time behind)
+                    frames_drawn = why_lively = why_thinking = why_touched = why_resting = why_ui = why_woken = 0, counted_at = SDL_GetTicks();
                     char unused[300];
                     cpu_since(&minute_cpu, unused, sizeof unused);  // (the next minute's counted from here, not from before)
                     SDL_snprintf(behind_note, sizeof behind_note, "while behind: %d frames, %d messages, %d notified, %d failed to notify, %d the user's or Panetone's, %d muted; %s",
@@ -3290,7 +3316,7 @@ int main(int argc, char **argv) {
 #ifdef SDL_PLATFORM_ANDROID
         // Each call the on-screen keyboard made on SDL's input connection, with SDL's text after it,
         // to the computer's phone-debug.log as the compose lines go, for faults in typing.
-        while (gs_android_keyboard_log(ime, sizeof ime))
+        while (a.debug && gs_android_keyboard_log(ime, sizeof ime))
             if (a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN) {
                 char line[1100];
                 int n = SDL_snprintf(line, sizeof line, "ime %s", ime);
@@ -3312,7 +3338,9 @@ int main(int argc, char **argv) {
         // The computer's key, pinned once it is first seen.
         char seen[128];
         if (SDL_SetAtomicInt(&network_changed, 0) && a.link) gp_link_reconnect(a.link), debug_line("the network changed: connecting again");
-        if (behind_note[0] && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN && a.session)  // (once greeted: what is sent before is dropped)
+        // (once greeted on this connection: what is sent before is dropped, and a session left from the
+        // connection before, which a reconnect on coming back makes likely, is not this one's greeting)
+        if (behind_note[0] && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN && a.session && a.session == gp_link_session(a.link))
             gp_link_send(a.link, 'D', behind_note, (uint32_t)SDL_strlen(behind_note)), behind_note[0] = 0;
         if (a.link && !a.host_key[0] && gp_link_status(a.link, NULL, 0) == GP_OPEN && gp_link_host_key(a.link, seen, sizeof seen))
             SDL_strlcpy(a.host_key, seen, sizeof a.host_key), save_settings(&a);
@@ -3349,7 +3377,7 @@ int main(int argc, char **argv) {
             // Mid-swipe, the conversation beside the open one comes in beside it.
             char next[128];
             int step = sw.off < 0 ? 1 : -1;
-            if (sw.off != 0 && beside(&a, step, next, sizeof next)) {
+            if (sw.off != 0 && SDL_strlcpy(next, sw.around[step > 0], sizeof next) && next[0]) {
                 preview = true;
                 talk_screen(ui, &a, shifted(area, sw.axis, sw.off + step * sw.size), t, next);
                 preview = false;
@@ -3383,7 +3411,7 @@ int main(int argc, char **argv) {
         SDL_RenderPresent(ren);
         if (gs_images_end_frame(pictures)) gs_ui_wake(ui, 0);  // (a picture decoded: drawn at once)
         // (back in front: how long from the system's word of it to the first frame shown, to phone-debug.log)
-        if (back_at && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN && a.session) {
+        if (back_at && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN && a.session && a.session == gp_link_session(a.link)) {
             Uint64 now = SDL_GetTicksNS();
             char line[160];
             int n = SDL_snprintf(line, sizeof line, "back in front: first frame %.0f ms after the app heard of it, %.0f ms after the system's event", (now - back_at) / 1e6, (now - back_event) / 1e6);
@@ -3392,7 +3420,7 @@ int main(int argc, char **argv) {
         }
         // Typing's delay, to the computer's phone-debug.log: from the key's event to the frame showing
         // it, of which the frame's drawing and its presenting.
-        if (typed_at && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN) {
+        if (a.debug && typed_at && a.link && gp_link_status(a.link, NULL, 0) == GP_OPEN) {
             Uint64 now = SDL_GetTicksNS();
             char line[200];
             int n = SDL_snprintf(line, sizeof line, "typing: key at %.3f ms, %.1f ms from it to the frame shown (waiting %.1f, drawing %.1f, presenting %.1f)",
