@@ -275,7 +275,22 @@ static bool counting(const gear_pipeline *p) {
     return p->len && p->last_end >= 0 && !gear_listen_in_piece(p->listen) && !gear_hear_pending(p->hear);
 }
 
-static double left(const gear_pipeline *p) { return p->countdown - (double)(p->frames - p->last_end) / 100.0; }
+// What has been said so far ends a sentence: the recogniser closes a finished one with its punctuation,
+// and leaves a thought broken off mid-sentence ("something like") without.
+static bool finished(const gear_pipeline *p) {
+    size_t n = p->len;
+    while (n && (p->text[n - 1] == ' ' || p->text[n - 1] == '"' || p->text[n - 1] == '\'' || p->text[n - 1] == ')')) n--;
+    return n && SDL_strchr(".?!", p->text[n - 1]);
+}
+
+// The countdown, with UNFINISHED_EXTRA seconds more for a sentence still open, so that a pause to think
+// mid-sentence does not send it.
+enum { UNFINISHED_EXTRA = 5 };
+static double left(const gear_pipeline *p) {
+    return p->countdown + (finished(p) ? 0 : UNFINISHED_EXTRA) - (double)(p->frames - p->last_end) / 100.0;
+}
+
+bool gear_pipeline_mid_message(const gear_pipeline *p) { return p->len || gear_listen_in_piece(p->listen) || gear_hear_pending(p->hear); }
 
 void gear_pipeline_set_countdown(gear_pipeline *p, double seconds) { p->countdown = seconds; }
 

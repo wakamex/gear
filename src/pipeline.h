@@ -54,6 +54,9 @@ const char *gear_pipeline_text(const gear_pipeline *p);  // the message so far
 void gear_pipeline_set_drafter(gear_pipeline *p, gear_hear *drafter);
 const char *gear_pipeline_draft(const gear_pipeline *p);
 double gear_pipeline_countdown(const gear_pipeline *p);  // seconds left before sending, < 0 when not counting
+// (5 s more than the countdown set while what has been said does not end a sentence)
+// Whether the user is mid-message: speaking, being transcribed, or said something not yet sent.
+bool gear_pipeline_mid_message(const gear_pipeline *p);
 void gear_pipeline_set_countdown(gear_pipeline *p, double seconds);  // from the next frame on
 bool gear_pipeline_hearing(const gear_pipeline *p);      // in a piece of speech now
 void gear_pipeline_cancel(gear_pipeline *p);             // drops the message

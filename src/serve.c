@@ -1040,6 +1040,10 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
     gs_voice *voice_dsp = NULL;
     gear_vad *vad = NULL;
     gear_pipeline *pipe = NULL;
+    // Replies come while the user, always-on, is still talking or has words not yet sent: their speech
+    // waits until the user is done, rather than talking over them, in the order they came.
+    char *held[8];
+    int held_n = 0;
     bool always = false;
     char last_words[2400] = "";
     float pending[160];
@@ -1461,9 +1465,20 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                     s.skip = -1;
                     if (s.talker >= 0 && !more) s.only = s.talker, send_seq(&s, log_seq), s.only = -1;  // (its number)
                 }
-                if (s.talker >= 0 && !s.clients[s.talker].background) speak(&s, p.text);
+                if (s.talker >= 0 && !s.clients[s.talker].background) {
+                    if (pipe && gear_pipeline_mid_message(pipe) && held_n < (int)SDL_arraysize(held)) held[held_n++] = SDL_strdup(p.text);
+                    else speak(&s, p.text);
+                }
             } else log_message(&s, p.who, p.at, p.kind == GEAR_POST_MINE, p.quiet, p.text, p.actions, true);
             next_speaker[0] = next_harness[0] = next_files[0] = 0;  // (not left for another message when this one was only spoken)
+        }
+        // (one at a time, once the speech before it has been taken up: a new one replaces one not yet begun)
+        SDL_LockMutex(s.lock);
+        bool taken = !s.speak;
+        SDL_UnlockMutex(s.lock);
+        if (held_n && taken && !(pipe && gear_pipeline_mid_message(pipe))) {
+            speak(&s, held[0]), SDL_free(held[0]);
+            SDL_memmove(held, held + 1, (size_t)--held_n * sizeof *held);
         }
         SDL_Delay(10);
     }
