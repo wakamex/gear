@@ -980,238 +980,248 @@ static void save_picture(void *user, const char *const *files, int filter) {
     SDL_free(c->bytes), SDL_free(c);
 }
 
+// One frame from the computer, handled.
+static void take_frame(app *a, char type, char *data, uint32_t len) {
+    switch (type) {
+    case 'H': {
+        // (a new connection's greeting: what was told on the one before, the conversation open and
+        // always-on, is told again, since a computer started again has none of it)
+        if (gp_link_session(a->link) != a->session) a->session = gp_link_session(a->link), a->asked[0] = 0, a->always_sent = false, tell_all(a), tell_away(a);
+        gs_json *doc = gs_json_parse(data, len);
+        if (doc) {
+            SDL_strlcpy(a->target, gs_json_str(gs_json_get(gs_json_root(doc), "target"), ""), sizeof a->target);
+            SDL_strlcpy(a->tab, gs_json_str(gs_json_get(gs_json_root(doc), "tab"), ""), sizeof a->tab);
+            SDL_strlcpy(a->voice, gs_json_str(gs_json_get(gs_json_root(doc), "voice"), "alba"), sizeof a->voice);
+            gs_jv o = gs_json_root(doc);
+            SDL_strlcpy(a->hear, gs_json_str(gs_json_get(o, "hear"), ""), sizeof a->hear);
+            SDL_strlcpy(a->device, gs_json_str(gs_json_get(o, "device"), ""), sizeof a->device);
+            a->hears = (int)gs_json_num(gs_json_get(o, "hears"), 0);
+            a->echo = gs_json_bool(gs_json_get(o, "echo"), false);
+            // (not while taps here are still being answered, whose greetings would set it back a step)
+            if (SDL_GetTicks() - a->countdown_at > 2000) a->countdown = gs_json_num(gs_json_get(o, "countdown"), -1);
+        }
+        gs_json_free(doc);
+        if (a->always && !a->always_sent) gp_link_send(a->link, 'O', "1", 1), a->always_sent = true;
+        // The conversation open sends to its agent, asked for once; with none open, the agent's.
+        if (!a->open[0]) open_conversation(a, here(a));
+        else if (SDL_strcmp(a->open, here(a)) && SDL_strcmp(a->open, "read back") && !is_all(a->open) && SDL_strcmp(a->asked, a->open)) {
+            gp_link_send(a->link, 'T', a->open, (uint32_t)SDL_strlen(a->open)), SDL_strlcpy(a->asked, a->open, sizeof a->asked);
+            char line[300];  // (to phone-debug.log: which conversation a greeting was answered with)
+            int n = SDL_snprintf(line, sizeof line, "greeted on connection %d as %s: sending to %s, which is open", a->session, here(a), a->open);
+            gp_link_send(a->link, 'D', line, (uint32_t)SDL_min(n, (int)sizeof line - 1));
+        }
+        SDL_LockMutex(who_lock);
+        SDL_strlcpy(who_now, here(a), sizeof who_now);
+        SDL_UnlockMutex(who_lock);
+        break;
+    }
+    case 'Z': {  // a message to show and not speak: an agent's post, a reply from an agent before, one missed
+        gs_json *doc = gs_json_parse(data, len);
+        if (doc) {
+            gs_jv o = gs_json_root(doc);
+            const char *text = gs_json_str(gs_json_get(o, "text"), ""), *who = gs_json_str(gs_json_get(o, "who"), "");
+            bool mine = gs_json_bool(gs_json_get(o, "mine"), false), quiet = gs_json_bool(gs_json_get(o, "quiet"), false);
+            // (one shown already, its number lost with a connection that broke before it came or come
+            // before the phone kept numbers, is not shown twice)
+            bool had = false;
+            for (int i = a->count - 1; i >= 0 && i >= a->count - 200; i--)
+                if (a->history[i].mine == mine && !SDL_strcmp(a->history[i].who, who) && !SDL_strcmp(a->history[i].text, text)) had = true;
+            if (!had)
+                add_message_at(a, text, who, gs_json_str(gs_json_get(o, "at"), ""), mine, quiet,
+                               gs_json_str(gs_json_get(o, "speaker"), ""), gs_json_str(gs_json_get(o, "harness"), ""));
+            // (its answers to press, on it as new or on the one had, such as a reply come as 'R')
+            entry *with = gs_json_count(gs_json_get(o, "actions")) ? kept_message(a, who, text, mine) : NULL;
+            if (with && !with->actions) with->actions = actions_of(o), with->laid_w = 0, save_answers(a, with);
+            // (and its pictures, the same way)
+            entry *pictured = gs_json_count(gs_json_get(o, "files")) ? kept_message(a, who, text, mine) : NULL;
+            if (pictured && !pictured->files) pictured->files = files_of(o), pictured->laid_w = 0, save_answers(a, pictured);
+            // (read aloud when new, as the setting asks: not one given again on connecting)
+            // (with "all" open, "this conversation" is every one)
+            bool wanted = a->read == READ_ALL || (a->read == READ_OPEN && (!SDL_strcmp(who, a->open) || is_all(a->open)));
+            if (!had && !mine && !quiet && wanted && !gs_json_bool(gs_json_get(o, "again"), false) && !SDL_GetAtomicInt(&behind) &&
+                a->to_read_count < (int)SDL_arraysize(a->to_read))
+                a->to_read[a->to_read_count++] = a->history[a->count - 1].text;
+        }
+        gs_json_free(doc);
+        break;
+    }
+    case 'B':  // a piece of a picture asked for, more to come
+    case 'A':  // a picture asked for, or its last piece
+        picture_piece(a, data, len, type == 'A');
+        break;
+    case 'K': {  // the number of the message just come, kept for asking for what follows it
+        long long seq = SDL_strtoll(data, NULL, 10);
+        if (seq > a->seen) {
+            a->seen = seq;
+            char path[1100];
+            settings_path(a, path, sizeof path, "seen.txt");
+            SDL_SaveFile(path, data, len);
+        }
+        break;
+    }
+    case 'W': {  // always-on: what is being said, and the countdown
+        gs_json *doc = gs_json_parse(data, len);
+        if (doc) {
+            gs_jv o = gs_json_root(doc);
+            const char *text = gs_json_str(gs_json_get(o, "text"), ""), *draft = gs_json_str(gs_json_get(o, "draft"), "");
+            char *both = SDL_malloc(SDL_strlen(text) + SDL_strlen(draft) + 2);
+            SDL_snprintf(both, SDL_strlen(text) + SDL_strlen(draft) + 2, "%s%s%s", text, *text && *draft ? " " : "", draft);
+            if (*both) set_text(&a->said, both);
+            SDL_free(both);
+            a->left = gs_json_num(gs_json_get(o, "left"), -1);
+        }
+        gs_json_free(doc);
+        break;
+    }
+    case 'M':
+        add_message(a, data, here(a), true);
+        SDL_free(a->said), a->said = NULL, a->note[0] = 0, a->left = -1;
+        if (a->always && a->mood != SPEAKING) a->mood = THINKING;  // (what is being spoken goes on)
+        break;
+    case 'R':
+        set_text(&a->reply, data), a->reply_done = false, a->note[0] = 0, a->audio_at = SDL_GetTicks();
+        add_message(a, data, here(a), false);
+        speech_note(a, "the reply, spoken by the computer", a->history[a->count - 1].text);
+        a->reply_base = gs_stream_position(a->play) + speech_left(a);
+        // (spoken as it comes, or after what still plays; followed unless the page is being read
+        // further back)
+        if (!SDL_GetAtomicInt(&behind)) {
+            if (a->saying && speech_left(a) > 0.05) speak_after(a, a->history[a->count - 1].text, a->reply_base);
+            else a->saying = a->history[a->count - 1].text, a->following = chat_at_end;
+        }
+        break;
+    case 'I': stop_speaking(a), a->mood = IDLE; break;  // talked over: the computer stopped it
+    // (what is happening in the conversation sent to; what failed in the one open)
+    case 'S': SDL_strlcpy(a->note, data, sizeof a->note), SDL_strlcpy(a->note_for, here(a), sizeof a->note_for); break;
+    case 'F': SDL_strlcpy(a->note, data, sizeof a->note), SDL_strlcpy(a->note_for, a->open, sizeof a->note_for), a->mood = IDLE; break;
+    case 'G': parse_agents(a, data); break;
+    case 'L': {  // a sentence of what is being spoken, before its speech
+        gs_json *doc = gs_json_parse(data, len);
+        if (doc && gs_json_num(gs_json_get(gs_json_root(doc), "at"), 0) < 0.001) {
+            // A speech's first sentence: of the message whose text it names, its speech starting
+            // after what the player holds now. (Its reply may have come while another still played.)
+            Uint32 of = (Uint32)gs_json_num(gs_json_get(gs_json_root(doc), "of"), 0);
+            const char *text = NULL;
+            for (int i = a->count - 1; i >= 0 && !text; i--)
+                if (text_id(a->history[i].text) == of) text = a->history[i].text;
+            // (behind another's speech still playing: marked once that has been heard)
+            a->lines_coming = text && a->saying && a->saying != text && speech_left(a) > 0.05 && speak_after(a, text, gs_stream_position(a->play) + speech_left(a));
+            if (!a->lines_coming) {
+                a->lines_of = text, a->line_count = 0;
+                // (and not queued as well: a reply whose text came while another played was queued then, and
+                // its speech, coming once that had played out, starts now; the queued one would later put back
+                // its stale start and none of its sentences)
+                for (int i = a->coming_count - 1; i >= 0; i--)
+                    if (a->coming[i].text == text) SDL_memmove(a->coming + i, a->coming + i + 1, (size_t)(--a->coming_count - i) * sizeof *a->coming);
+                a->lines_base = gs_stream_position(a->play) + speech_left(a);
+                if (text) a->saying = text;  // (its square, to stop it)
+            }
+            if (!text) {
+                char why[64];
+                SDL_snprintf(why, sizeof why, "first sentence of no message here (%u)", (unsigned)of);
+                speech_note(a, why, NULL);
+            }
+        }
+        spoken_line *lines = a->lines_coming ? a->coming[a->coming_count - 1].lines : a->lines;
+        int *count = a->lines_coming ? &a->coming[a->coming_count - 1].line_count : &a->line_count;
+        if (doc && (a->lines_coming || a->lines_of) && *count < (int)SDL_arraysize(a->lines)) {
+            gs_jv o = gs_json_root(doc);
+            lines[*count].start = (int)gs_json_num(gs_json_get(o, "start"), 0);
+            lines[*count].end = (int)gs_json_num(gs_json_get(o, "end"), 0);
+            lines[*count].at = gs_json_num(gs_json_get(o, "at"), 0);
+            ++*count;
+        }
+        gs_json_free(doc);
+        break;
+    }
+    case 'J': {  // how a word is said: as taught, and CMUdict's way
+        gs_json *doc = gs_json_parse(data, len);
+        if (doc && !SDL_strcasecmp(gs_json_str(gs_json_get(gs_json_root(doc), "word"), ""), a->word)) {
+            gs_jv o = gs_json_root(doc);
+            SDL_strlcpy(a->dictionary, gs_json_str(gs_json_get(o, "dictionary"), ""), sizeof a->dictionary);
+            const char *said = gs_json_str(gs_json_get(o, "say"), "");
+            if (*said) SDL_strlcpy(a->say_as, said, sizeof a->say_as), a->say_as_came = true;
+        }
+        gs_json_free(doc);
+        break;
+    }
+    case 'Y': {  // the words taught
+        gs_json *doc = gs_json_parse(data, len);
+        a->taught_count = 0;
+        for (gs_jv x = doc ? gs_json_first(gs_json_root(doc)) : NULL; x && a->taught_count < 200; x = gs_json_next(x), a->taught_count++) {
+            SDL_strlcpy(a->taught[a->taught_count][0], gs_json_str(gs_json_get(x, "word"), ""), 128);
+            SDL_strlcpy(a->taught[a->taught_count][1], gs_json_str(gs_json_get(x, "say"), ""), 128);
+        }
+        gs_json_free(doc);
+        break;
+    }
+    case 'U': {  // what is unseen and muted, the same on every client
+        gs_json *doc = gs_json_parse(data, len);
+        gs_jv o = doc ? gs_json_root(doc) : NULL;
+        if (o) {
+            int had[CONVERSATIONS];
+            for (int i = 0; i < a->unread_count; i++) had[i] = a->unread[i].n, a->unread[i].n = 0;
+            int before = a->unread_count;
+            for (gs_jv x = gs_json_first(gs_json_get(o, "unseen")); x; x = gs_json_next(x)) {
+                int *n = unread_of(a, gs_json_key(x), true);
+                if (n) *n = (int)gs_json_num(x, 0);
+            }
+            // (a conversation's notification taken back once its replies were seen on another client:
+            // only where some were unseen, not each that had none, whose new reply's notification it was)
+            for (int i = 0; i < before; i++)
+                if (had[i] && !a->unread[i].n) gs_notify_close(a->unread[i].who);
+            save_unread(a), trim_unread(a);
+            cast_count = 0;
+            for (gs_jv x = gs_json_first(gs_json_get(o, "characters")); x && cast_count < (int)SDL_arraysize(cast); x = gs_json_next(x)) {
+                const char *name = gs_json_str(x, "");
+                for (int k = 0; k < AVATARS; k++)
+                    if (!SDL_strcmp(avatars[k], name)) SDL_strlcpy(cast[cast_count].who, gs_json_key(x), sizeof cast[0].who), cast[cast_count++].character = k;
+            }
+            a->muted_count = 0;
+            for (gs_jv x = gs_json_first(gs_json_get(o, "muted")); x && a->muted_count < CONVERSATIONS; x = gs_json_next(x))
+                SDL_strlcpy(a->muted[a->muted_count++], gs_json_str(x, ""), sizeof a->muted[0]);
+            save_muted(a);
+        }
+        gs_json_free(doc);
+        break;
+    }
+    case 'C': {  // a question form's answers after one was pressed, here or on another client
+        gs_json *doc = gs_json_parse(data, len);
+        gs_jv o = doc ? gs_json_root(doc) : NULL;
+        char pressed[620];
+        SDL_snprintf(pressed, sizeof pressed, "%s\t", o ? gs_json_str(gs_json_get(o, "action"), "") : "");
+        for (int i = a->count - 1; o && i >= 0; i--) {
+            entry *e = &a->history[i];
+            const char *at = e->actions ? SDL_strstr(e->actions, pressed) : NULL;
+            if (!at || (at != e->actions && at[-1] != '\n')) continue;
+            char *now = actions_of(o);
+            if (now) SDL_free(e->actions), e->actions = now;
+            else {  // (closed: the button that closed it lit, the rest dimmed)
+                int k = 1;
+                for (const char *x = e->actions; x < at; x++) k += *x == '\n';
+                e->chose = k;
+            }
+            e->laid_w = 0, save_answers(a, e);
+            break;
+        }
+        gs_json_free(doc);
+        break;
+    }
+    case 'D': a->reply_done = true, SDL_FlushAudioStream(a->conv); break;  // (the resampler gives up the last it held back)
+    case 'P': {
+        SDL_PutAudioStreamData(a->conv, data, (int)len);  // (handed to the player as it plays: feed_speech)
+        a->audio_at = SDL_GetTicks();
+        if (!a->holding) a->mood = SPEAKING;
+        break;
+    }
+    }
+}
+
 static void take_frames(app *a) {
     char type, *data;
     uint32_t len;
     while (a->link && gp_link_take(a->link, &type, &data, &len)) {
-        switch (type) {
-        case 'H': {
-            // (a new connection's greeting: what was told on the one before, the conversation open and
-            // always-on, is told again, since a computer started again has none of it)
-            if (gp_link_session(a->link) != a->session) a->session = gp_link_session(a->link), a->asked[0] = 0, a->always_sent = false, tell_all(a), tell_away(a);
-            gs_json *doc = gs_json_parse(data, len);
-            if (doc) {
-                SDL_strlcpy(a->target, gs_json_str(gs_json_get(gs_json_root(doc), "target"), ""), sizeof a->target);
-                SDL_strlcpy(a->tab, gs_json_str(gs_json_get(gs_json_root(doc), "tab"), ""), sizeof a->tab);
-                SDL_strlcpy(a->voice, gs_json_str(gs_json_get(gs_json_root(doc), "voice"), "alba"), sizeof a->voice);
-                gs_jv o = gs_json_root(doc);
-                SDL_strlcpy(a->hear, gs_json_str(gs_json_get(o, "hear"), ""), sizeof a->hear);
-                SDL_strlcpy(a->device, gs_json_str(gs_json_get(o, "device"), ""), sizeof a->device);
-                a->hears = (int)gs_json_num(gs_json_get(o, "hears"), 0);
-                a->echo = gs_json_bool(gs_json_get(o, "echo"), false);
-                // (not while taps here are still being answered, whose greetings would set it back a step)
-                if (SDL_GetTicks() - a->countdown_at > 2000) a->countdown = gs_json_num(gs_json_get(o, "countdown"), -1);
-            }
-            gs_json_free(doc);
-            if (a->always && !a->always_sent) gp_link_send(a->link, 'O', "1", 1), a->always_sent = true;
-            // The conversation open sends to its agent, asked for once; with none open, the agent's.
-            if (!a->open[0]) open_conversation(a, here(a));
-            else if (SDL_strcmp(a->open, here(a)) && SDL_strcmp(a->open, "read back") && !is_all(a->open) && SDL_strcmp(a->asked, a->open)) {
-                gp_link_send(a->link, 'T', a->open, (uint32_t)SDL_strlen(a->open)), SDL_strlcpy(a->asked, a->open, sizeof a->asked);
-                char line[300];  // (to phone-debug.log: which conversation a greeting was answered with)
-                int n = SDL_snprintf(line, sizeof line, "greeted on connection %d as %s: sending to %s, which is open", a->session, here(a), a->open);
-                gp_link_send(a->link, 'D', line, (uint32_t)SDL_min(n, (int)sizeof line - 1));
-            }
-            SDL_LockMutex(who_lock);
-            SDL_strlcpy(who_now, here(a), sizeof who_now);
-            SDL_UnlockMutex(who_lock);
-            break;
-        }
-        case 'Z': {  // a message to show and not speak: an agent's post, a reply from an agent before, one missed
-            gs_json *doc = gs_json_parse(data, len);
-            if (doc) {
-                gs_jv o = gs_json_root(doc);
-                const char *text = gs_json_str(gs_json_get(o, "text"), ""), *who = gs_json_str(gs_json_get(o, "who"), "");
-                bool mine = gs_json_bool(gs_json_get(o, "mine"), false), quiet = gs_json_bool(gs_json_get(o, "quiet"), false);
-                // (one shown already, its number lost with a connection that broke before it came or come
-                // before the phone kept numbers, is not shown twice)
-                bool had = false;
-                for (int i = a->count - 1; i >= 0 && i >= a->count - 200; i--)
-                    if (a->history[i].mine == mine && !SDL_strcmp(a->history[i].who, who) && !SDL_strcmp(a->history[i].text, text)) had = true;
-                if (!had)
-                    add_message_at(a, text, who, gs_json_str(gs_json_get(o, "at"), ""), mine, quiet,
-                                   gs_json_str(gs_json_get(o, "speaker"), ""), gs_json_str(gs_json_get(o, "harness"), ""));
-                // (its answers to press, on it as new or on the one had, such as a reply come as 'R')
-                entry *with = gs_json_count(gs_json_get(o, "actions")) ? kept_message(a, who, text, mine) : NULL;
-                if (with && !with->actions) with->actions = actions_of(o), with->laid_w = 0, save_answers(a, with);
-                // (and its pictures, the same way)
-                entry *pictured = gs_json_count(gs_json_get(o, "files")) ? kept_message(a, who, text, mine) : NULL;
-                if (pictured && !pictured->files) pictured->files = files_of(o), pictured->laid_w = 0, save_answers(a, pictured);
-                // (read aloud when new, as the setting asks: not one given again on connecting)
-                // (with "all" open, "this conversation" is every one)
-                bool wanted = a->read == READ_ALL || (a->read == READ_OPEN && (!SDL_strcmp(who, a->open) || is_all(a->open)));
-                if (!had && !mine && !quiet && wanted && !gs_json_bool(gs_json_get(o, "again"), false) && !SDL_GetAtomicInt(&behind) &&
-                    a->to_read_count < (int)SDL_arraysize(a->to_read))
-                    a->to_read[a->to_read_count++] = a->history[a->count - 1].text;
-            }
-            gs_json_free(doc);
-            break;
-        }
-        case 'B':  // a piece of a picture asked for, more to come
-        case 'A':  // a picture asked for, or its last piece
-            picture_piece(a, data, len, type == 'A');
-            break;
-        case 'K': {  // the number of the message just come, kept for asking for what follows it
-            long long seq = SDL_strtoll(data, NULL, 10);
-            if (seq > a->seen) {
-                a->seen = seq;
-                char path[1100];
-                settings_path(a, path, sizeof path, "seen.txt");
-                SDL_SaveFile(path, data, len);
-            }
-            break;
-        }
-        case 'W': {  // always-on: what is being said, and the countdown
-            gs_json *doc = gs_json_parse(data, len);
-            if (doc) {
-                gs_jv o = gs_json_root(doc);
-                const char *text = gs_json_str(gs_json_get(o, "text"), ""), *draft = gs_json_str(gs_json_get(o, "draft"), "");
-                char *both = SDL_malloc(SDL_strlen(text) + SDL_strlen(draft) + 2);
-                SDL_snprintf(both, SDL_strlen(text) + SDL_strlen(draft) + 2, "%s%s%s", text, *text && *draft ? " " : "", draft);
-                if (*both) set_text(&a->said, both);
-                SDL_free(both);
-                a->left = gs_json_num(gs_json_get(o, "left"), -1);
-            }
-            gs_json_free(doc);
-            break;
-        }
-        case 'M':
-            add_message(a, data, here(a), true);
-            SDL_free(a->said), a->said = NULL, a->note[0] = 0, a->left = -1;
-            if (a->always && a->mood != SPEAKING) a->mood = THINKING;  // (what is being spoken goes on)
-            break;
-        case 'R':
-            set_text(&a->reply, data), a->reply_done = false, a->note[0] = 0, a->audio_at = SDL_GetTicks();
-            add_message(a, data, here(a), false);
-            speech_note(a, "the reply, spoken by the computer", a->history[a->count - 1].text);
-            a->reply_base = gs_stream_position(a->play) + speech_left(a);
-            // (spoken as it comes, or after what still plays; followed unless the page is being read
-            // further back)
-            if (!SDL_GetAtomicInt(&behind)) {
-                if (a->saying && speech_left(a) > 0.05) speak_after(a, a->history[a->count - 1].text, a->reply_base);
-                else a->saying = a->history[a->count - 1].text, a->following = chat_at_end;
-            }
-            break;
-        case 'I': stop_speaking(a), a->mood = IDLE; break;  // talked over: the computer stopped it
-        // (what is happening in the conversation sent to; what failed in the one open)
-        case 'S': SDL_strlcpy(a->note, data, sizeof a->note), SDL_strlcpy(a->note_for, here(a), sizeof a->note_for); break;
-        case 'F': SDL_strlcpy(a->note, data, sizeof a->note), SDL_strlcpy(a->note_for, a->open, sizeof a->note_for), a->mood = IDLE; break;
-        case 'G': parse_agents(a, data); break;
-        case 'L': {  // a sentence of what is being spoken, before its speech
-            gs_json *doc = gs_json_parse(data, len);
-            if (doc && gs_json_num(gs_json_get(gs_json_root(doc), "at"), 0) < 0.001) {
-                // A speech's first sentence: of the message whose text it names, its speech starting
-                // after what the player holds now. (Its reply may have come while another still played.)
-                Uint32 of = (Uint32)gs_json_num(gs_json_get(gs_json_root(doc), "of"), 0);
-                const char *text = NULL;
-                for (int i = a->count - 1; i >= 0 && !text; i--)
-                    if (text_id(a->history[i].text) == of) text = a->history[i].text;
-                // (behind another's speech still playing: marked once that has been heard)
-                a->lines_coming = text && a->saying && a->saying != text && speech_left(a) > 0.05 && speak_after(a, text, gs_stream_position(a->play) + speech_left(a));
-                if (!a->lines_coming) {
-                    a->lines_of = text, a->line_count = 0;
-                    a->lines_base = gs_stream_position(a->play) + speech_left(a);
-                    if (text) a->saying = text;  // (its square, to stop it)
-                }
-                if (!text) {
-                    char why[64];
-                    SDL_snprintf(why, sizeof why, "first sentence of no message here (%u)", (unsigned)of);
-                    speech_note(a, why, NULL);
-                }
-            }
-            spoken_line *lines = a->lines_coming ? a->coming[a->coming_count - 1].lines : a->lines;
-            int *count = a->lines_coming ? &a->coming[a->coming_count - 1].line_count : &a->line_count;
-            if (doc && (a->lines_coming || a->lines_of) && *count < (int)SDL_arraysize(a->lines)) {
-                gs_jv o = gs_json_root(doc);
-                lines[*count].start = (int)gs_json_num(gs_json_get(o, "start"), 0);
-                lines[*count].end = (int)gs_json_num(gs_json_get(o, "end"), 0);
-                lines[*count].at = gs_json_num(gs_json_get(o, "at"), 0);
-                ++*count;
-            }
-            gs_json_free(doc);
-            break;
-        }
-        case 'J': {  // how a word is said: as taught, and CMUdict's way
-            gs_json *doc = gs_json_parse(data, len);
-            if (doc && !SDL_strcasecmp(gs_json_str(gs_json_get(gs_json_root(doc), "word"), ""), a->word)) {
-                gs_jv o = gs_json_root(doc);
-                SDL_strlcpy(a->dictionary, gs_json_str(gs_json_get(o, "dictionary"), ""), sizeof a->dictionary);
-                const char *said = gs_json_str(gs_json_get(o, "say"), "");
-                if (*said) SDL_strlcpy(a->say_as, said, sizeof a->say_as), a->say_as_came = true;
-            }
-            gs_json_free(doc);
-            break;
-        }
-        case 'Y': {  // the words taught
-            gs_json *doc = gs_json_parse(data, len);
-            a->taught_count = 0;
-            for (gs_jv x = doc ? gs_json_first(gs_json_root(doc)) : NULL; x && a->taught_count < 200; x = gs_json_next(x), a->taught_count++) {
-                SDL_strlcpy(a->taught[a->taught_count][0], gs_json_str(gs_json_get(x, "word"), ""), 128);
-                SDL_strlcpy(a->taught[a->taught_count][1], gs_json_str(gs_json_get(x, "say"), ""), 128);
-            }
-            gs_json_free(doc);
-            break;
-        }
-        case 'U': {  // what is unseen and muted, the same on every client
-            gs_json *doc = gs_json_parse(data, len);
-            gs_jv o = doc ? gs_json_root(doc) : NULL;
-            if (o) {
-                int had[CONVERSATIONS];
-                for (int i = 0; i < a->unread_count; i++) had[i] = a->unread[i].n, a->unread[i].n = 0;
-                int before = a->unread_count;
-                for (gs_jv x = gs_json_first(gs_json_get(o, "unseen")); x; x = gs_json_next(x)) {
-                    int *n = unread_of(a, gs_json_key(x), true);
-                    if (n) *n = (int)gs_json_num(x, 0);
-                }
-                // (a conversation's notification taken back once its replies were seen on another client:
-                // only where some were unseen, not each that had none, whose new reply's notification it was)
-                for (int i = 0; i < before; i++)
-                    if (had[i] && !a->unread[i].n) gs_notify_close(a->unread[i].who);
-                save_unread(a), trim_unread(a);
-                cast_count = 0;
-                for (gs_jv x = gs_json_first(gs_json_get(o, "characters")); x && cast_count < (int)SDL_arraysize(cast); x = gs_json_next(x)) {
-                    const char *name = gs_json_str(x, "");
-                    for (int k = 0; k < AVATARS; k++)
-                        if (!SDL_strcmp(avatars[k], name)) SDL_strlcpy(cast[cast_count].who, gs_json_key(x), sizeof cast[0].who), cast[cast_count++].character = k;
-                }
-                a->muted_count = 0;
-                for (gs_jv x = gs_json_first(gs_json_get(o, "muted")); x && a->muted_count < CONVERSATIONS; x = gs_json_next(x))
-                    SDL_strlcpy(a->muted[a->muted_count++], gs_json_str(x, ""), sizeof a->muted[0]);
-                save_muted(a);
-            }
-            gs_json_free(doc);
-            break;
-        }
-        case 'C': {  // a question form's answers after one was pressed, here or on another client
-            gs_json *doc = gs_json_parse(data, len);
-            gs_jv o = doc ? gs_json_root(doc) : NULL;
-            char pressed[620];
-            SDL_snprintf(pressed, sizeof pressed, "%s\t", o ? gs_json_str(gs_json_get(o, "action"), "") : "");
-            for (int i = a->count - 1; o && i >= 0; i--) {
-                entry *e = &a->history[i];
-                const char *at = e->actions ? SDL_strstr(e->actions, pressed) : NULL;
-                if (!at || (at != e->actions && at[-1] != '\n')) continue;
-                char *now = actions_of(o);
-                if (now) SDL_free(e->actions), e->actions = now;
-                else {  // (closed: the button that closed it lit, the rest dimmed)
-                    int k = 1;
-                    for (const char *x = e->actions; x < at; x++) k += *x == '\n';
-                    e->chose = k;
-                }
-                e->laid_w = 0, save_answers(a, e);
-                break;
-            }
-            gs_json_free(doc);
-            break;
-        }
-        case 'D': a->reply_done = true, SDL_FlushAudioStream(a->conv); break;  // (the resampler gives up the last it held back)
-        case 'P': {
-            SDL_PutAudioStreamData(a->conv, data, (int)len);  // (handed to the player as it plays: feed_speech)
-            a->audio_at = SDL_GetTicks();
-            if (!a->holding) a->mood = SPEAKING;
-            break;
-        }
-        }
+        take_frame(a, type, data, len);
         SDL_free(data);
     }
     // With no "done" ('D') for 2 s after the last speech, the resampler gives up what it held back, which
