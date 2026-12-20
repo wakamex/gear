@@ -100,6 +100,10 @@ On 2026-12-08 Gemini 4 hydrogen (through Antigravity, whose image tool then retu
 | lamb | Clover | a lamb | Codex (gpt-6.2-sol) | 906002da-9d9b-4aa7-8128-065652d913b2 | 85.5 |
 | backpack | Tuck | a backpack | Codex (gpt-6.2-sol) | 906002da-9d9b-4aa7-8128-065652d913b2 | 84.0 |
 
+## A pygmy hippo, from a photo
+
+The pygmy hippo was generated on 2026-12-20 by Codex (gpt-6.2-sol) in one run, fe8f999b-d996-4775-9b43-e6f5146d76bd, given the tomato's sheet as the style reference and a news photo of the Toronto Zoo's pygmy hippo, and asked for the eight-frame sheet of a chibi pygmy hippo: dark grey-purple skin, small ears, and a wide-open pink mouth with stubby cream teeth. It was processed as the eight above; its frames overlap its resting frame by 95.9 to 99.8%.
+
 ## The people taken out
 
 The five human characters (girl, nori, sunday, zuri and grandma) were taken out on 2026-12-08: beside the animals and objects, drawn faces this close to real read as uncanny. Their sheets and the runs that made them are in this file's history; the hub gives the conversations that had them other characters.
