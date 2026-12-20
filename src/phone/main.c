@@ -3169,6 +3169,12 @@ int main(int argc, char **argv) {
             sound_at = SDL_GetTicks();
             if (!sound_open) sound_open = gs_mix_open(MIX_RATE);
         } else if (sound_open && SDL_GetTicks() - sound_at > 10000) gs_mix_close(), sound_open = false;
+        // Audio focus while speech or a video's sound plays, and a second after, so it is kept between
+        // one sentence and the next: Android Auto plays the phone's sound in the car only for the app that
+        // holds it. (Not while only listening, as other apps' sound stays paused while it is held.)
+        static Uint64 heard_at;
+        if (speech_left(&a) > 0 || a.saying || a.mood == SPEAKING || the_video.sounding) heard_at = SDL_GetTicks(), gs_mix_focus(true);
+        else if (SDL_GetTicks() - heard_at > 1000) gs_mix_focus(false);
         bool lively = a.holding || a.pressing || a.mood == LISTENING || a.mood == SPEAKING || sw.settling || sw.axis || a.left >= 0 || speech_left(&a) > 0 ||
                       (a.always && a.mic);
         resting = !lively && a.mood != THINKING && SDL_GetTicks() - input_at > 30000;
