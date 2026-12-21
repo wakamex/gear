@@ -400,6 +400,10 @@ static bool is_muted(app *a, const char *who) {
     return false;
 }
 
+// Whether the conversation shown as `key` shows `who`'s messages: its own, or with "all" every one
+// not muted (checked as each frame is drawn, so one muted with "all" open leaves it at once).
+static bool shows(app *a, const char *key, const char *who) { return is_all(key) ? !is_muted(a, who) : !SDL_strcmp(who, key); }
+
 static SDL_Mutex *who_lock;
 static char muted_now[CONVERSATIONS * 130];  // the muted conversations, a line each, for notifications (heard)
 
@@ -542,7 +546,7 @@ static void add_message_at(app *a, const char *text, const char *who, const char
     SDL_strlcpy(a->history[a->count - 1].harness, harness, sizeof a->history[a->count - 1].harness);
     // (an answer in the conversation the note is about ends its "waiting for")
     if (!mine && !quiet && *a->note_for && !SDL_strcmp(who, a->note_for)) a->note[0] = 0;
-    if (!SDL_strcmp(who, a->open) || is_all(a->open)) a->fresh = true;
+    if (shows(a, a->open, who)) a->fresh = true;
     gs_jval *o = gs_jval_object();
     gs_jval_set(o, "at", gs_jval_str(at));
     gs_jval_set(o, "who", gs_jval_str(who));
@@ -1037,7 +1041,7 @@ static void take_frame(app *a, char type, char *data, uint32_t len) {
             if (pictured && !pictured->files) pictured->files = files_of(o), pictured->laid_w = 0, save_answers(a, pictured);
             // (read aloud when new, as the setting asks: not one given again on connecting)
             // (with "all" open, "this conversation" is every one)
-            bool wanted = a->read == READ_ALL || (a->read == READ_OPEN && (!SDL_strcmp(who, a->open) || is_all(a->open)));
+            bool wanted = a->read == READ_ALL || (a->read == READ_OPEN && shows(a, a->open, who));
             if (!had && !mine && !quiet && wanted && !gs_json_bool(gs_json_get(o, "again"), false) && !SDL_GetAtomicInt(&behind) &&
                 a->to_read_count < (int)SDL_arraysize(a->to_read))
                 a->to_read[a->to_read_count++] = a->history[a->count - 1].text;
@@ -1942,7 +1946,7 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     if (SDL_strcmp(last_keys[preview], key)) SDL_strlcpy(last_keys[preview], key, 128), *last_count = -1;
     int shown = 0;
     for (int i = 0; i < a->count; i++)
-        if (is_all(key) || !SDL_strcmp(a->history[i].who, key)) shown++;
+        if (shows(a, key, a->history[i].who)) shown++;
     if (!preview) a->mark_y = -1;  // (set again where the sentence heard is drawn)
     // (at its end while its newest message shows, by where that started last frame)
     static float heights[2] = { 0, 0 }, newest_at[2] = { 0, 0 };
@@ -1963,7 +1967,7 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     float near_top = page.y + scroll - r.h, near_end = page.y + scroll + 2 * r.h;
     for (int i = 0; i < a->count; i++) {
         entry *e = &a->history[i];
-        if (!is_all(key) && SDL_strcmp(e->who, key)) continue;
+        if (!shows(a, key, e->who)) continue;
         bool speaking = !preview && a->saying == e->text && a->mood == SPEAKING;
         newest = y;
         if (e->laid_w != page.w || e->laid_unfolded != e->unfolded)

@@ -728,11 +728,17 @@ static int *unseen_of(const char *who) {
 // The conversation a client has open: its agent's route, or the hub's when it chose none.
 static const char *open_in(const client *c) { return conversation_of(*c->tab ? c->tab : target_tab); }
 
+static bool is_muted(const char *who) {
+    for (int i = 0; i < muted_count; i++)
+        if (!SDL_strcmp(muted[i], who)) return true;
+    return false;
+}
+
 // Whether a client in front of the user has `who` open, or every conversation together, which sees its
-// replies as they come.
+// replies as they come (a muted conversation's excepted, which "all" leaves out).
 static bool in_view(server *s, const char *who) {
     for (int i = 0; i < CLIENTS; i++)
-        if (s->clients[i].live && !s->clients[i].background && !s->clients[i].away && (s->clients[i].all || !SDL_strcmp(open_in(&s->clients[i]), who))) return true;
+        if (s->clients[i].live && !s->clients[i].background && !s->clients[i].away && ((s->clients[i].all && !is_muted(who)) || !SDL_strcmp(open_in(&s->clients[i]), who))) return true;
     return false;
 }
 
