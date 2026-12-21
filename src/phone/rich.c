@@ -1,7 +1,7 @@
 #include "rich.h"
 #include <SDL3/SDL.h>
 
-enum { ROWS = 64, COLS = 12, PIECES = 32, KEPT = 24 };
+enum { ROWS = 64, COLS = 12, PIECES = 160, KEPT = 24, DEPTH = 8 };
 static const float PAD = 4, VPAD = 2;  // inside each cell, across and down
 
 typedef struct {
@@ -13,7 +13,10 @@ typedef struct {
     float font, colw[COLS], rowh[ROWS], line;
 } table;
 
-typedef struct { char *text; table *t; float height; int from, to; } piece;  // a paragraph or a table, and its bytes in the text
+// A paragraph, a list item or a table, and its bytes in the text. A list item's text is drawn `indent`
+// in from the left, its marker (a bullet or its number) in the margin before it, so that its wrapped
+// lines stay under its first; a paragraph under an item is indented with it.
+typedef struct { char *text; table *t; float height, indent; char marker[16]; bool gap; int from, to; } piece;
 
 // A text's layout at one width, kept for the frames after (KEPT of them, the oldest replaced).
 typedef struct { Uint64 hash; float width, px; int n; piece p[PIECES]; float height; } layout;
@@ -260,13 +263,47 @@ static void forget(layout *l) {
     SDL_zerop(l);
 }
 
-static void add_text(layout *l, const char *text, const char *s, const char *e) {
+static piece *add_text(layout *l, const char *text, const char *s, const char *e) {
     while (s < e && (*s == '\n' || blank(*s))) s++;
     while (e > s && (e[-1] == '\n' || blank(e[-1]))) e--;
-    if (s == e || l->n == PIECES) return;
+    if (s == e || l->n == PIECES) return NULL;
     char *copy = SDL_malloc((size_t)(e - s) + 1);
     SDL_memcpy(copy, s, (size_t)(e - s)), copy[e - s] = 0;
-    l->p[l->n++] = (piece){ copy, NULL, 0, (int)(s - text), (int)(e - text) };
+    l->p[l->n] = (piece){ .text = copy, .from = (int)(s - text), .to = (int)(e - text) };
+    return &l->p[l->n++];
+}
+
+// A list item's line ("- ", "* ", "+ ", or a number and "." or ")" and a space, after any indent): the
+// number of spaces before its marker, its marker's end in *marker_end, and where its text starts in
+// *body; -1 when the line is not one.
+static int list_item(const char *s, const char *e, const char **marker_end, const char **body) {
+    const char *m = s;
+    int lead = 0;
+    for (; m < e && blank(*m); m++) lead += *m == '\t' ? 4 : 1;
+    const char *q = m;
+    if (q < e && SDL_strchr("-*+", *q)) q++;
+    else {
+        while (q < e && q - m < 9 && *q >= '0' && *q <= '9') q++;
+        if (q == m || q >= e || (*q != '.' && *q != ')')) return -1;
+        q++;
+    }
+    if (q >= e || *q != ' ') return -1;
+    *marker_end = q;
+    while (q < e && blank(*q)) q++;
+    if (q >= e) return -1;  // (a marker alone, with nothing after it)
+    *body = q;
+    return lead;
+}
+
+// Whether the text between a and b holds an empty line, which puts a paragraph's gap between pieces.
+static bool empty_line(const char *a, const char *b) {
+    for (const char *s = a; s < b; s++)
+        if (*s == '\n') {
+            const char *t = s + 1;
+            while (t < b && blank(*t)) t++;
+            if (t < b && *t == '\n') return true;
+        }
+    return false;
 }
 
 static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_style *st) {
@@ -278,6 +315,10 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
     forget(l);
     l->hash = h, l->width = width, l->px = st->px;
     const char *run = text;
+    // The list items open around the line: each one's indent in spaces and its text's indent drawn.
+    struct { int lead; float indent; } open[DEPTH];
+    int depth = 0;
+    const float bullet_w = gs_ui_text_width(ui, "\u2022 ", st->px), number_w = gs_ui_text_width(ui, "00. ", st->px);
     for (const char *s = text; *s;) {
         const char *e = line_end(s);
         const char *next = *e ? e + 1 : e;
@@ -285,18 +326,47 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
             add_text(l, text, run, s);
             const char *end = next;
             while (*end && table_row(end, line_end(end))) end = *line_end(end) ? line_end(end) + 1 : line_end(end);
-            l->p[l->n++] = (piece){ NULL, parse_table(s, end), 0, (int)(s - text), (int)(end - text) };
-            s = run = end;
+            l->p[l->n++] = (piece){ .t = parse_table(s, end), .from = (int)(s - text), .to = (int)(end - text) };
+            s = run = end, depth = 0;
             continue;
         }
+        const char *marker_end, *body;
+        int lead = list_item(s, e, &marker_end, &body), spaces = 0;
+        for (const char *b = s; b < e && blank(*b); b++) spaces++;
+        if (lead >= 0) {  // a list item: nested in those open with less indent
+            add_text(l, text, run, s);
+            while (depth && open[depth - 1].lead >= lead) depth--;
+            const char *m = s + spaces;
+            bool numbered = *m >= '0' && *m <= '9';
+            float indent = (depth ? open[depth - 1].indent : 0) + (numbered ? number_w : bullet_w);
+            piece *p = add_text(l, text, body, e);
+            if (p) {
+                p->indent = indent;
+                if (numbered) SDL_snprintf(p->marker, sizeof p->marker, "%.*s", (int)(marker_end - m), m);
+                else SDL_strlcpy(p->marker, "\u2022", sizeof p->marker);
+            }
+            if (depth < DEPTH) open[depth].lead = lead, open[depth++].indent = indent;
+            s = run = next;
+            continue;
+        }
+        if (depth && s < e && spaces < e - s && spaces > 0) {  // a paragraph under an item, as indented as its text
+            add_text(l, text, run, s);
+            while (depth > 1 && open[depth - 1].lead >= spaces) depth--;
+            piece *p = add_text(l, text, s, e);
+            if (p) p->indent = open[depth - 1].indent;
+            s = run = next;
+            continue;
+        }
+        if (spaces < e - s) depth = 0;  // (text at the margin ends the lists; an empty line does not)
         s = next;
     }
     add_text(l, text, run, text + SDL_strlen(text));
     float gap = st->px * 0.5f;
     for (int i = 0; i < l->n; i++) {
         piece *p = &l->p[i];
-        p->height = p->t ? lay_table(ui, p->t, width, st->px, st->small) : gs_ui_text_height(ui, p->text, st->px, width);
-        l->height += p->height + (i ? gap : 0);
+        p->gap = i && (p->t || l->p[i - 1].t || empty_line(text + l->p[i - 1].to, text + p->from));
+        p->height = p->t ? lay_table(ui, p->t, width, st->px, st->small) : gs_ui_text_height(ui, p->text, st->px, width - p->indent);
+        l->height += p->height + (p->gap ? gap : 0);
     }
     return l;
 }
@@ -451,6 +521,12 @@ float gp_rich_marked(gs_ui *ui, gs_rect at, const char *text, const gp_rich_styl
     bool placed = false;
     for (int i = 0; i < l->n; i++) {
         const piece *p = &l->p[i];
+        if (p->gap) y += gap;
+        gs_rect body = { at.x + p->indent, y, at.w - p->indent, p->height };
+        if (p->marker[0]) {  // (its marker at the right of the margin, against the text)
+            float line = gs_ui_text_height(ui, "0", s->px, 1e6f), space = gs_ui_text_width(ui, " ", s->px);
+            gs_ui_text(ui, (gs_rect){ body.x - 64 * space, y, 64 * space - space, line }, p->marker, s->px, s->text, 1);
+        }
         int a = SDL_max(start, p->from), b = SDL_min(end, p->to);  // what of the mark is in this piece
         if (p->t) {
             if (a < b) {
@@ -475,21 +551,21 @@ float gp_rich_marked(gs_ui *ui, gs_rect at, const char *text, const gp_rich_styl
             gs_ui_text_span span = { a - p->from, b - p->from, 0, s->marked, s->mark, false };
             char id[40];
             SDL_snprintf(id, sizeof id, "%p.%d", (const void *)text, i);
-            paragraph(ui, (gs_rect){ at.x, y, at.w, p->height }, id, i, p->text, s, span.start, span.end);
+            paragraph(ui, body, id, i, p->text, s, span.start, span.end);
             if (mark_y && !placed) {
                 // The line the mark starts on: below the text before it, less a line when that text
                 // runs on into the line.
                 char *before = SDL_strndup(p->text, (size_t)span.start);
-                float h = *before ? gs_ui_text_height(ui, before, s->px, at.w) : 0, line = gs_ui_text_height(ui, "0", s->px, 1e6f);
+                float h = *before ? gs_ui_text_height(ui, before, s->px, body.w) : 0, line = gs_ui_text_height(ui, "0", s->px, 1e6f);
                 *mark_y = y + SDL_max(0, h - line), placed = true;
                 SDL_free(before);
             }
         } else {
             char id[40];
             SDL_snprintf(id, sizeof id, "%p.%d", (const void *)text, i);
-            paragraph(ui, (gs_rect){ at.x, y, at.w, p->height }, id, i, p->text, s, 0, 0);
+            paragraph(ui, body, id, i, p->text, s, 0, 0);
         }
-        y += p->height + gap;
+        y += p->height;
     }
     return l->height;
 }
