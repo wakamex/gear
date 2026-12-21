@@ -20,6 +20,11 @@
 #include "gs_update.h"
 #ifdef SDL_PLATFORM_ANDROID
 #include "gs_android.h"
+typedef struct AFont AFont;  // (the NDK's headers name these only as structs when included from C)
+typedef struct AFontMatcher AFontMatcher;
+#include <android/font.h>
+#include <android/font_matcher.h>
+static void emoji_font_report(char *out, size_t size);
 #endif
 #include "key.h"
 #include "link.h"
@@ -1014,6 +1019,14 @@ static void take_frame(app *a, char type, char *data, uint32_t len) {
             int n = SDL_snprintf(line, sizeof line, "greeted on connection %d as %s: sending to %s, which is open", a->session, here(a), a->open);
             gp_link_send(a->link, 'D', line, (uint32_t)SDL_min(n, (int)sizeof line - 1));
         }
+#ifdef SDL_PLATFORM_ANDROID
+        static bool reported;  // (once a run: the emoji font, for phone-debug.log)
+        if (!reported) {
+            char report[1500];
+            emoji_font_report(report, sizeof report);
+            gp_link_send(a->link, 'D', report, (uint32_t)SDL_strlen(report)), reported = true;
+        }
+#endif
         SDL_LockMutex(who_lock);
         SDL_strlcpy(who_now, here(a), sizeof who_now);
         SDL_UnlockMutex(who_lock);
@@ -2881,6 +2894,80 @@ static void window_points(SDL_Window *win, gs_ui *ui, float x, float y, float *p
 }
 
 // ---- What happens around a press, for finding a fault ----
+
+#ifdef SDL_PLATFORM_ANDROID
+// For finding why emoji are drawn above their place on some phones: the emoji font Android picks and,
+// for two emoji, where the font puts their pictures, as one line for phone-debug.log.
+static Uint32 be32(const Uint8 *p) { return (Uint32)p[0] << 24 | (Uint32)p[1] << 16 | (Uint32)p[2] << 8 | p[3]; }
+static int be16(const Uint8 *p) { return p[0] << 8 | p[1]; }
+
+static Uint32 font_table(const Uint8 *d, size_t len, Uint32 start, const char *tag) {
+    if (start + 12 > len) return 0;
+    for (int i = 0, n = be16(d + start + 4); i < n && start + 28 + 16 * (Uint32)i <= len; i++)
+        if (!SDL_memcmp(d + start + 12 + 16 * i, tag, 4)) return be32(d + start + 20 + 16 * i);
+    return 0;
+}
+
+static int font_glyph(const Uint8 *d, size_t len, Uint32 cmap, Uint32 cp) {
+    for (int i = 0, n = be16(d + cmap + 2); i < n; i++) {
+        Uint32 sub = cmap + be32(d + cmap + 8 + 8 * i);
+        if (sub + 16 > len || be16(d + sub) != 12) continue;
+        for (Uint32 g = 0, groups = be32(d + sub + 12); g < groups && sub + 28 + 12 * g <= len; g++) {
+            const Uint8 *e = d + sub + 16 + 12 * g;
+            if (cp >= be32(e) && cp <= be32(e + 4)) return (int)(be32(e + 8) + cp - be32(e));
+        }
+    }
+    return -1;
+}
+
+static void emoji_font_report(char *out, size_t size) {
+    AFontMatcher *fm = AFontMatcher_create();
+    static const uint16_t face[] = { 0xD83D, 0xDE00 };
+    uint32_t run;
+    AFont *font = fm ? AFontMatcher_match(fm, "sans-serif", face, 2, &run) : NULL;
+    if (!font) { SDL_snprintf(out, size, "emoji font: none matched"); if (fm) AFontMatcher_destroy(fm); return; }
+    const char *path = AFont_getFontFilePath(font);
+    size_t idx = AFont_getCollectionIndex(font), len = 0;
+    int n = SDL_snprintf(out, size, "emoji font: %s #%zu axes %zu", path, idx, AFont_getAxisCount(font));
+    Uint8 *d = SDL_LoadFile(path, &len);
+    if (d && len > 12) {
+        Uint32 start = !SDL_memcmp(d, "ttcf", 4) && 12 + 4 * idx + 4 <= len ? be32(d + 12 + 4 * idx) : 0;
+        n += SDL_snprintf(out + n, size - (size_t)n, ", %zu bytes, tables", len);
+        for (int i = 0, t = be16(d + start + 4); i < t && n < (int)size - 8; i++) n += SDL_snprintf(out + n, size - (size_t)n, " %.4s", (const char *)d + start + 12 + 16 * i);
+        Uint32 head = font_table(d, len, start, "head"), hhea = font_table(d, len, start, "hhea"), colr = font_table(d, len, start, "COLR");
+        Uint32 cblc = font_table(d, len, start, "CBLC"), cbdt = font_table(d, len, start, "CBDT"), cmap = font_table(d, len, start, "cmap");
+        if (head) n += SDL_snprintf(out + n, size - (size_t)n, "; upem %d", be16(d + head + 18));
+        if (hhea) n += SDL_snprintf(out + n, size - (size_t)n, " ascent %d descent %d", (Sint16)be16(d + hhea + 4), (Sint16)be16(d + hhea + 6));
+        if (colr) n += SDL_snprintf(out + n, size - (size_t)n, "; COLR v%d with %d base glyphs", be16(d + colr), be16(d + colr + 2));
+        for (Uint32 i = 0, k = cblc ? be32(d + cblc + 4) : 0; i < k && n < (int)size - 40; i++) {
+            const Uint8 *st = d + cblc + 8 + 48 * i;
+            n += SDL_snprintf(out + n, size - (size_t)n, "; strike %d ppem %dx%d depth %d glyphs %d-%d", (int)i, st[44], st[45], st[46], be16(st + 40), be16(st + 42));
+        }
+        static const Uint32 probe[] = { 0x1FAA6, 0x1F480 };  // headstone, skull
+        for (int p = 0; p < 2 && cmap; p++) {
+            int g = font_glyph(d, len, cmap, probe[p]);
+            n += SDL_snprintf(out + n, size - (size_t)n, "; U+%X glyph %d", (unsigned)probe[p], g);
+            for (Uint32 i = 0, k = cblc && cbdt && g >= 0 ? be32(d + cblc + 4) : 0; i < k; i++) {
+                const Uint8 *st = d + cblc + 8 + 48 * i;
+                if (g < be16(st + 40) || g > be16(st + 42)) continue;
+                const Uint8 *array = d + cblc + be32(st);
+                for (Uint32 j = 0, m = be32(st + 8); j < m; j++) {
+                    const Uint8 *e = array + 8 * j;
+                    if (g < be16(e) || g > be16(e + 2)) continue;
+                    const Uint8 *sub = array + be32(e + 4);
+                    int ifmt = be16(sub), dfmt = be16(sub + 2), at = g - be16(e);
+                    Uint32 off = ifmt == 1 ? be32(sub + 8 + 4 * at) : ifmt == 3 ? (Uint32)be16(sub + 8 + 2 * at) : 0;
+                    const Uint8 *img = d + cbdt + be32(sub + 4) + off;
+                    n += SDL_snprintf(out + n, size - (size_t)n, " index %d image %d h %d w %d x %d y %d advance %d", ifmt, dfmt, img[0], img[1], (Sint8)img[2], (Sint8)img[3], img[4]);
+                }
+            }
+        }
+    }
+    SDL_free(d);
+    AFont_close(font);
+    AFontMatcher_destroy(fm);
+}
+#endif
 
 // Each event from a press until 4 s after the finger lifts, sent to the computer's phone-debug.log
 // ('D') once a frame: its type, window, which pointer or finger, button, place and time.
