@@ -796,11 +796,33 @@ static void save_cast(void) {
     SDL_free(json);
 }
 
-// Gives `who` its character, if it has none: true when it was given one.
+// Whether s is whole UTF-8, as every name must be (a byte cut from a character's others is not).
+static bool utf8_whole(const char *s) {
+    for (const char *p = s; *p;) {
+        const char *at = p;
+        Uint32 cp = SDL_StepUTF8(&p, NULL);
+        if (cp == SDL_INVALID_UNICODE_CODEPOINT && SDL_memcmp(at, "\xEF\xBF\xBD", 3)) return false;
+    }
+    return true;
+}
+
+// A name as the log can show it: itself when whole UTF-8, otherwise its bytes in hex.
+static const char *shown_name(const char *who, char *buf, size_t size) {
+    if (utf8_whole(who)) return who;
+    size_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)who; *p && n + 4 < size; p++) n += (size_t)SDL_snprintf(buf + n, size - n, "%s%02x", n ? " " : "bytes ", *p);
+    return buf;
+}
+
+// Gives `who` its character, if it has none: true when it was given one. A name that is not whole
+// UTF-8 gets none.
 static bool cast_add(const char *who) {
     if (!*who || cast_find(who) >= 0 || cast_count == SHARED) return false;
+    char hex[400];
+    if (!utf8_whole(who)) return SDL_Log("no character for a name that is not UTF-8: %s", shown_name(who, hex, sizeof hex)), false;
     int c = cast_pick(who);
     SDL_strlcpy(cast[cast_count].who, who, sizeof cast[0].who), cast[cast_count++].character = c;
+    SDL_Log("character %s for %s", gear_characters[c], who);
     return true;
 }
 
@@ -1345,6 +1367,10 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
             case 'T': {
                 gear_agent a;
                 s.only = f->from;  // (an answer, the greeting, to the client asking alone)
+                // (each conversation a client opens, logged; a name that is not whole UTF-8 refused)
+                char hex[400];
+                SDL_Log("client %d opens %s", f->from, shown_name(f->data, hex, sizeof hex));
+                if (!utf8_whole(f->data)) { send_text(&s, 'F', "That conversation's name is not UTF-8"); s.only = -1; break; }
                 // (no agent by that name or tab: a Panetone route of that title, such as a room of agents,
                 // which has no tab of its own and is sent to as any route is)
                 if (!gear_agent_find(f->data, &a, error, sizeof error)) {
