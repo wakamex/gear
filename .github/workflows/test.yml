@@ -31,6 +31,18 @@ jobs:
       - name: Install glslc, for the GPU build
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y glslc
+      # (the echo canceller's sources come from freedesktop.org and GitHub, whose downloads time out at
+      # times: fetched first, retried for about three minutes, so the build waits on no server)
+      - name: Fetch the packages of the GPU and echo cancellation builds
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for try in 1 2 3 4 5; do
+            zig build --fetch -Doptimize=ReleaseFast -Decho=true &&
+              zig build --fetch -Doptimize=ReleaseFast -Decho=true -Dtarget=x86_64-windows-gnu && exit 0
+            echo "fetch failed (try $try), retrying in 45 s"; sleep 45
+          done
+          exit 1
       - name: Build with the GPU and echo cancellation, for Linux and Windows
         if: runner.os == 'Linux'
         run: |
