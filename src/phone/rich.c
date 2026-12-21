@@ -316,7 +316,7 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
     l->hash = h, l->width = width, l->px = st->px;
     const char *run = text;
     // The list items open around the line: each one's indent in spaces and its text's indent drawn.
-    struct { int lead; float indent; } open[DEPTH];
+    struct { int lead; float indent; bool numbered; } open[DEPTH];
     int depth = 0;
     const float bullet_w = gs_ui_text_width(ui, "\u2022 ", st->px), number_w = gs_ui_text_width(ui, "00. ", st->px);
     for (const char *s = text; *s;) {
@@ -335,9 +335,10 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
         for (const char *b = s; b < e && blank(*b); b++) spaces++;
         if (lead >= 0) {  // a list item: nested in those open with less indent
             add_text(l, text, run, s);
-            while (depth && open[depth - 1].lead >= lead) depth--;
             const char *m = s + spaces;
             bool numbered = *m >= '0' && *m <= '9';
+            // (bullets right under a numbered item and as far in are its points, as agents write them)
+            while (depth && (open[depth - 1].lead > lead || (open[depth - 1].lead == lead && (numbered || !open[depth - 1].numbered)))) depth--;
             float indent = (depth ? open[depth - 1].indent : 0) + (numbered ? number_w : bullet_w);
             piece *p = add_text(l, text, body, e);
             if (p) {
@@ -345,7 +346,7 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
                 if (numbered) SDL_snprintf(p->marker, sizeof p->marker, "%.*s", (int)(marker_end - m), m);
                 else SDL_strlcpy(p->marker, "\u2022", sizeof p->marker);
             }
-            if (depth < DEPTH) open[depth].lead = lead, open[depth++].indent = indent;
+            if (depth < DEPTH) open[depth].lead = lead, open[depth].numbered = numbered, open[depth++].indent = indent;
             s = run = next;
             continue;
         }
