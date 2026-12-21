@@ -224,6 +224,8 @@ gear's own files are under the MIT license in [LICENSE](LICENSE), the icon in `a
 
 `assets/ClankerMono-Regular.ttf`, the window's font, is Clanker Mono, built from the glyphs of NAVER Corporation's D2Coding, under the SIL Open Font License in [assets/ClankerMono-LICENSE.txt](assets/ClankerMono-LICENSE.txt).
 
+`assets/ClankerTwemoji.ttf`, the app's emoji (drawn before the system's, so they look the same everywhere), is the [Twemoji](https://github.com/jdecked/twemoji) 17.0.3 graphics as a colour font, copyright Twitter, Inc. and other contributors, under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/), as [assets/ClankerTwemoji-LICENSE.txt](assets/ClankerTwemoji-LICENSE.txt) records.
+
 `tests/utterance.wav` is utterance 1089-134686-0010 of LibriSpeech test-clean, by Vassil Panayotov, Guoguo Chen, Daniel Povey and Sanjeev Khudanpur ([LibriSpeech](https://www.openslr.org/12), 2015), under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). It was converted from FLAC to a 16-bit WAV at its original 16 kHz, without trimming.
 
 The models gear downloads are not part of it: Parakeet and Pocket TTS with its voices are under CC-BY-4.0, and Kyutai's terms for Pocket TTS prohibit cloning a voice without consent and deceptive use; Silero VAD is under MIT.

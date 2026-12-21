@@ -35,7 +35,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # phone's, built for Windows as gear-phone.exe and published as gear.exe, a client of the hub; its
 # characters' pictures go beside it.
 AVATARS = sorted(f for f in os.listdir(os.path.join(ROOT, "assets", "avatars")) if f.endswith(".png"))
-FILES = ["gear.exe", "ClankerMono-Regular.ttf", "ClankerMono-LICENSE.txt", "LICENSE", "THIRD-PARTY-LICENSES.txt"] + AVATARS
+FILES = ["gear.exe", "ClankerMono-Regular.ttf", "ClankerMono-LICENSE.txt", "ClankerTwemoji.ttf", "ClankerTwemoji-LICENSE.txt", "LICENSE", "THIRD-PARTY-LICENSES.txt"] + AVATARS
 KEY = os.path.expanduser("~/.config/gear/update-signing.key")
 PLACE = os.path.expanduser("~/.config/gear/publish-to")
 

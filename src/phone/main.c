@@ -3181,6 +3181,10 @@ int main(int argc, char **argv) {
     char font[1100];
     SDL_snprintf(font, sizeof font, "%sClankerMono-Regular.ttf", SDL_GetBasePath());
     gs_fontset_prepend(fonts, font);
+    // Emoji from gear's own font (Twemoji's, in colour), the same on every system and before the
+    // system's, whose emoji Android 17 draws half a line above their place.
+    SDL_snprintf(font, sizeof font, "%sClankerTwemoji.ttf", SDL_GetBasePath());
+    gs_fontset_prepend(fonts, font);
     gs_ui *ui = gs_ui_new(win, ren, fonts);
     gs_jobs *jobs = gs_jobs_new(2);
     pictures = gs_images_new(ren, jobs, 64 * 1024 * 1024);  // (messages' pictures, compressed, 64 MB at most)

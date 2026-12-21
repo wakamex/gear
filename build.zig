@@ -92,6 +92,8 @@ pub fn build(b: *std.Build) void {
     // The window's font, Clanker Mono (D2Coding's glyphs, under the SIL Open Font License), beside the program.
     b.installBinFile("assets/ClankerMono-Regular.ttf", "ClankerMono-Regular.ttf");
     b.installBinFile("assets/ClankerMono-LICENSE.txt", "ClankerMono-LICENSE.txt");
+    b.installBinFile("assets/ClankerTwemoji.ttf", "ClankerTwemoji.ttf");
+    b.installBinFile("assets/ClankerTwemoji-LICENSE.txt", "ClankerTwemoji-LICENSE.txt");
 
     // The phone app built for this computer too: on Windows the desktop's gear, a client of the hub as
     // the phone is; elsewhere, to try it against a hub without a phone.

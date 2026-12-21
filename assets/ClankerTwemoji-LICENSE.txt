@@ -1,0 +1,8 @@
+Clanker Twemoji (ClankerTwemoji.ttf) is a colour emoji font built from the Twemoji 17.0.3 graphics
+(https://github.com/jdecked/twemoji).
+
+Twemoji graphics copyright Twitter, Inc. and other contributors, licensed under the Creative Commons
+Attribution 4.0 International License (CC-BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+The graphics were converted to a COLRv0 font, each emoji one em wide, and were not otherwise changed.
+The font's build scripts are at https://github.com/wakamex/fonts.
