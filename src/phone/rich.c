@@ -318,10 +318,15 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
     // The list items open around the line: each one's indent in spaces and its text's indent drawn.
     struct { int lead; float indent; bool numbered; } open[DEPTH];
     int depth = 0;
+    bool code = false;  // (inside a ``` block: its lines as they are)
     const float bullet_w = gs_ui_text_width(ui, "\u2022 ", st->px), number_w = gs_ui_text_width(ui, "00. ", st->px);
     for (const char *s = text; *s;) {
         const char *e = line_end(s);
         const char *next = *e ? e + 1 : e;
+        const char *t = s;
+        while (t < e && blank(*t)) t++;
+        if (e - t >= 3 && !SDL_strncmp(t, "```", 3)) code = !code, depth = 0;
+        if (code || (e - t >= 3 && !SDL_strncmp(t, "```", 3))) { s = next; continue; }
         if (table_row(s, e) && *next && table_rule(next, line_end(next)) && l->n < PIECES - 1) {
             add_text(l, text, run, s);
             const char *end = next;
