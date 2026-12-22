@@ -2985,7 +2985,7 @@ static gs_update *start_updates(SDL_Window *win) { (void)win; return NULL; }
 
 int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");
-    // `gear-phone --shot FILE setup|talk|compact|attach|muted|mutedpick|room|pick|table|tableview|question|swipe|type|speaking|pronounce`: a screen drawn to a picture, without a display.
+    // `gear-phone --shot FILE setup|talk|compact|attach|muted|mutedpick|room|pick|table|tableview|question|list|swipe|type|speaking|pronounce`: a screen drawn to a picture, without a display.
     const char *shot = argc >= 4 && !SDL_strcmp(argv[1], "--shot") ? argv[2] : NULL;
     if (shot) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen"), SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     // Paused by Android (behind other apps, the phone locked), the app runs on, so a reply or message
@@ -3051,6 +3051,10 @@ int main(int argc, char **argv) {
                     a.viewing = SDL_strndup(at, end ? (size_t)(end - at) : SDL_strlen(at)), SDL_strlcpy(a.open, "transcribe", sizeof a.open);
                 }
             }
+        if (!SDL_strcmp(argv[3], "list")) {  // (numbered items with bullets nested in one)
+            remember(&a, "These bear on it:\n\n4. Swapped verbs: the closest names are confusion set disambiguation and pseudowords.\n5. Front ends:\n   - eSpeak NG uses rules: \"reed\" unless an earlier word sets a past flag.\n   - misaki uses a spaCy tagger and a lexicon.\n\nAgainst the README:\n- Google found \"read\"-type homographs harder than meaning-type ones.\n- NeMo uses a classifier.", "infobase", "16:29", false);
+            SDL_strlcpy(a.open, "infobase", sizeof a.open);
+        }
         if (!SDL_strcmp(argv[3], "question")) {  // (an agent's question with its answers, the second pressed)
             remember(&a, "Should this project take on the light client?\n\n1. Build it here (Recommended): build it in this repo next.\n\n2. Feasibility probe first: half a day against one peer, then report.\n\n3. Decline: out of this project's scope.", "re-opus", "18:26", false);
             a.history[a.count - 1].actions = SDL_strdup("o1\tBuild it here (Recommended)\no2\tFeasibility probe first\no3\tDecline\n");

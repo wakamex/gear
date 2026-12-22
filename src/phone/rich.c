@@ -319,7 +319,7 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
     struct { int lead; float indent; bool numbered; } open[DEPTH];
     int depth = 0;
     bool code = false;  // (inside a ``` block: its lines as they are)
-    const float bullet_w = gs_ui_text_width(ui, "\u2022 ", st->px), number_w = gs_ui_text_width(ui, "00. ", st->px);
+    const float bullet_w = gs_ui_text_width(ui, "\u2022", st->px) + gs_ui_text_width(ui, " ", st->px) * 0.5f, number_w = gs_ui_text_width(ui, "00. ", st->px);
     for (const char *s = text; *s;) {
         const char *e = line_end(s);
         const char *next = *e ? e + 1 : e;
@@ -529,9 +529,10 @@ float gp_rich_marked(gs_ui *ui, gs_rect at, const char *text, const gp_rich_styl
         const piece *p = &l->p[i];
         if (p->gap) y += gap;
         gs_rect body = { at.x + p->indent, y, at.w - p->indent, p->height };
-        if (p->marker[0]) {  // (its marker at the right of the margin, against the text)
+        if (p->marker[0]) {  // (its marker at the right of the margin: a number a space from the text, a bullet half a space)
             float line = gs_ui_text_height(ui, "0", s->px, 1e6f), space = gs_ui_text_width(ui, " ", s->px);
-            gs_ui_text(ui, (gs_rect){ body.x - 64 * space, y, 64 * space - space, line }, p->marker, s->px, s->text, 1);
+            float after = SDL_strcmp(p->marker, "\u2022") ? space : space * 0.5f;
+            gs_ui_text(ui, (gs_rect){ body.x - 64 * space, y, 64 * space - after, line }, p->marker, s->px, s->text, 1);
         }
         int a = SDL_max(start, p->from), b = SDL_min(end, p->to);  // what of the mark is in this piece
         if (p->t) {
