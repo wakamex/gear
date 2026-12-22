@@ -295,6 +295,28 @@ static int list_item(const char *s, const char *e, const char **marker_end, cons
     return lead;
 }
 
+// The widest number marker, in characters, of the numbered items from s on at this lead, up to the end of
+// their list, so the items' text lines up past their numbers however many digits each has.
+static int widest_number(const char *s, int lead) {
+    int widest = 0;
+    for (; *s; s = *line_end(s) ? line_end(s) + 1 : line_end(s)) {
+        const char *e = line_end(s), *marker_end, *body, *t = s;
+        while (t < e && blank(*t)) t++;
+        if (e - t >= 3 && !SDL_strncmp(t, "```", 3)) break;
+        int at = list_item(s, e, &marker_end, &body);
+        if (at < 0) {
+            if (t < e && t == s) break;  // (text at the margin ends the list)
+            continue;
+        }
+        if (at < lead) break;
+        if (at == lead) {
+            if (*t < '0' || *t > '9') break;
+            widest = SDL_max(widest, (int)(marker_end - t));
+        }
+    }
+    return widest;
+}
+
 // Whether the text between a and b holds an empty line, which puts a paragraph's gap between pieces.
 static bool empty_line(const char *a, const char *b) {
     for (const char *s = a; s < b; s++)
@@ -319,7 +341,9 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
     struct { int lead; float indent; bool numbered; } open[DEPTH];
     int depth = 0;
     bool code = false;  // (inside a ``` block: its lines as they are)
-    const float bullet_w = gs_ui_text_width(ui, "\u2022", st->px) + gs_ui_text_width(ui, " ", st->px) * 0.5f, number_w = gs_ui_text_width(ui, "00. ", st->px);
+    // (a marker's column is its characters and half a space, a number's as wide as the widest in its list)
+    const float half = gs_ui_text_width(ui, " ", st->px) * 0.5f, bullet_w = gs_ui_text_width(ui, "\u2022", st->px) + half;
+    const float digit_w = gs_ui_text_width(ui, "0", st->px);
     for (const char *s = text; *s;) {
         const char *e = line_end(s);
         const char *next = *e ? e + 1 : e;
@@ -344,7 +368,7 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
             bool numbered = *m >= '0' && *m <= '9';
             // (bullets right under a numbered item and as far in are its points, as agents write them)
             while (depth && (open[depth - 1].lead > lead || (open[depth - 1].lead == lead && (numbered || !open[depth - 1].numbered)))) depth--;
-            float indent = (depth ? open[depth - 1].indent : 0) + (numbered ? number_w : bullet_w);
+            float indent = (depth ? open[depth - 1].indent : 0) + (numbered ? digit_w * (float)widest_number(s, lead) + half : bullet_w);
             piece *p = add_text(l, text, body, e);
             if (p) {
                 p->indent = indent;
@@ -529,10 +553,9 @@ float gp_rich_marked(gs_ui *ui, gs_rect at, const char *text, const gp_rich_styl
         const piece *p = &l->p[i];
         if (p->gap) y += gap;
         gs_rect body = { at.x + p->indent, y, at.w - p->indent, p->height };
-        if (p->marker[0]) {  // (its marker at the right of the margin: a number a space from the text, a bullet half a space)
+        if (p->marker[0]) {  // (its marker at the right of the margin, half a space from the text)
             float line = gs_ui_text_height(ui, "0", s->px, 1e6f), space = gs_ui_text_width(ui, " ", s->px);
-            float after = SDL_strcmp(p->marker, "\u2022") ? space : space * 0.5f;
-            gs_ui_text(ui, (gs_rect){ body.x - 64 * space, y, 64 * space - after, line }, p->marker, s->px, s->text, 1);
+            gs_ui_text(ui, (gs_rect){ body.x - 64 * space, y, 63.5f * space, line }, p->marker, s->px, s->text, 1);
         }
         int a = SDL_max(start, p->from), b = SDL_min(end, p->to);  // what of the mark is in this piece
         if (p->t) {

@@ -3052,7 +3052,7 @@ int main(int argc, char **argv) {
                 }
             }
         if (!SDL_strcmp(argv[3], "list")) {  // (numbered items with bullets nested in one)
-            remember(&a, "These bear on it:\n\n4. Swapped verbs: the closest names are confusion set disambiguation and pseudowords.\n5. Front ends:\n   - eSpeak NG uses rules: \"reed\" unless an earlier word sets a past flag.\n   - misaki uses a spaCy tagger and a lexicon.\n\nAgainst the README:\n- Google found \"read\"-type homographs harder than meaning-type ones.\n- NeMo uses a classifier.", "infobase", "16:29", false);
+            remember(&a, "These bear on it:\n\n9. A fee. The game files say 400,000 LUX, about 4,000 EVE at today's rate.\n10. Swapped verbs: the closest names are confusion set disambiguation and pseudowords.\n11. Front ends:\n   - eSpeak NG uses rules: \"reed\" unless an earlier word sets a past flag.\n   - misaki uses a spaCy tagger and a lexicon.\n\nAgainst the README:\n- Google found \"read\"-type homographs harder than meaning-type ones.\n- NeMo uses a classifier.", "infobase", "16:29", false);
             SDL_strlcpy(a.open, "infobase", sizeof a.open);
         }
         if (!SDL_strcmp(argv[3], "question")) {  // (an agent's question with its answers, the second pressed)
