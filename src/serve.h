@@ -26,7 +26,7 @@
 //   'K' the number of the newest message the phone has (from 'K' below), sent on connecting: the
 //       messages after it come again as 'Z', so none sent to a connection that had died is lost
 //   'T' the agent to send to from now on, by name or tab title (UTF-8): what a conversation is named by
-//   'V' the voice to speak in, "alba" or "mary"
+//   'V' the voice to speak in, "mary" or "owen" (anything else is mary)
 //   'O' always-on, "1" or "0": while on, 'A' goes through gear's own listener, which finds the messages
 //       (pauses, then the countdown) and sends them itself, and 'E' is not used
 //   'N' always-on: send what has been said now, without waiting for the countdown
@@ -43,7 +43,7 @@
 //       which talking over for 0.3 s stops ('I')
 // To the client:
 //   'H' ready: {"target": the agent's name or "", "tab": its tab's title, which names its conversation,
-//       "voice": "alba"}
+//       "voice": "mary" or "owen"}
 //   'M' the message sent, as transcribed
 //   'R' the agent's reply, as written
 //   'P' speech of the reply: 16-bit little-endian samples, 24 kHz mono

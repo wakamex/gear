@@ -294,7 +294,7 @@ gear_model gear_voice_remembered(const char *dir) {
     char path[1200];
     SDL_snprintf(path, sizeof path, "%s/voice.txt", dir);
     char *text = SDL_LoadFile(path, NULL);
-    gear_model v = text && !SDL_strncmp(text, "mary", 4) ? GEAR_MODEL_VOICE_MARY : GEAR_MODEL_VOICE_ALBA;
+    gear_model v = text && !SDL_strncmp(text, "alba", 4) ? GEAR_MODEL_VOICE_ALBA : GEAR_MODEL_VOICE_MARY;  // (mary for owen, and with none kept)
     SDL_free(text);
     return v;
 }
@@ -303,7 +303,7 @@ void gear_voice_name(const char *dir, char *out, size_t size) {
     char path[1200];
     SDL_snprintf(path, sizeof path, "%s/voice.txt", dir);
     char *text = SDL_LoadFile(path, NULL);
-    SDL_strlcpy(out, text && !SDL_strncmp(text, "mary", 4) ? "mary" : text && !SDL_strncmp(text, "owen", 4) ? "owen" : "alba", size);
+    SDL_strlcpy(out, text && !SDL_strncmp(text, "owen", 4) ? "owen" : "mary", size);  // (alba, no longer offered, as mary)
     SDL_free(text);
 }
 

@@ -995,7 +995,7 @@ static void take_frame(app *a, char type, char *data, uint32_t len) {
         if (doc) {
             SDL_strlcpy(a->target, gs_json_str(gs_json_get(gs_json_root(doc), "target"), ""), sizeof a->target);
             SDL_strlcpy(a->tab, gs_json_str(gs_json_get(gs_json_root(doc), "tab"), ""), sizeof a->tab);
-            SDL_strlcpy(a->voice, gs_json_str(gs_json_get(gs_json_root(doc), "voice"), "alba"), sizeof a->voice);
+            SDL_strlcpy(a->voice, gs_json_str(gs_json_get(gs_json_root(doc), "voice"), "mary"), sizeof a->voice);
             gs_jv o = gs_json_root(doc);
             SDL_strlcpy(a->hear, gs_json_str(gs_json_get(o, "hear"), ""), sizeof a->hear);
             SDL_strlcpy(a->device, gs_json_str(gs_json_get(o, "device"), ""), sizeof a->device);
@@ -2235,9 +2235,10 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
     if (!preview && gs_ui_clicked(ui, settings)) a->setup = true;
     gs_cut_right(&top, 16);
     gs_rect voice = gs_cut_right(&top, gs_ui_text_width(ui, "mary", small) + 8);
-    gs_ui_text(ui, voice, a->voice[0] ? a->voice : "alba", small, gs_ui_hovered(ui, voice) ? ACCENT : DIM, 1);
-    // (a tap goes on to the next voice: alba, mary, then owen, kale-tts-1-nano's, which the hub tries out)
-    const char *next_voice = !SDL_strcmp(a->voice, "alba") ? "mary" : !SDL_strcmp(a->voice, "mary") ? "owen" : "alba";
+    gs_ui_text(ui, voice, a->voice[0] ? a->voice : "mary", small, gs_ui_hovered(ui, voice) ? ACCENT : DIM, 1);
+    // (a tap switches between the two voices: mary, Pocket's, slow and smooth, and owen, kale-tts-1-nano's,
+    // fast and direct)
+    const char *next_voice = !SDL_strcmp(a->voice, "owen") ? "mary" : "owen";
     if (!preview && gs_ui_clicked(ui, voice) && st == GP_OPEN) gp_link_send(a->link, 'V', next_voice, (uint32_t)SDL_strlen(next_voice));
     gs_rect who = { top.x + 18, top.y, top.w - 18 - 12, top.h };  // (12 clear of the voice)
     // (with the count of replies unseen in the other conversations)
@@ -2999,7 +3000,7 @@ int main(int argc, char **argv) {
         SDL_free(seen);
     }
     if (shot) {
-        SDL_strlcpy(a.target, "voice", sizeof a.target), SDL_strlcpy(a.voice, "alba", sizeof a.voice);
+        SDL_strlcpy(a.target, "voice", sizeof a.target), SDL_strlcpy(a.voice, "mary", sizeof a.voice);
         SDL_strlcpy(a.tab, "voice", sizeof a.tab), SDL_strlcpy(a.open, "voice", sizeof a.open);
         remember(&a, "Did the gesso pin land?", "gesso", "08:30", true);
         remember(&a, "Yes, d895f7f is pushed with link finding and styled spans.", "gesso", "08:31", false);

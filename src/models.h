@@ -49,11 +49,11 @@ void gear_countdown_remember(const char *dir, double seconds);
 // microphone as loud as the user's voice, and the echo canceller took the voice out with it (README, Echo).
 float gear_volume_remembered(const char *dir, float fallback);
 void gear_volume_remember(const char *dir, float volume);
-// The voice last chosen in the window (dir/voice.txt), else alba.
+// The Pocket voice last chosen (dir/voice.txt): alba only when that is alba, else mary (owen's too).
 gear_model gear_voice_remembered(const char *dir);
 void gear_voice_remember(const char *dir, gear_model voice);
-// The voice kept by name ("alba", "mary", or "owen", kale-tts-1-nano's, which gear-kale speaks), and
-// keeping one; gear_voice_remembered gives alba for owen.
+// The voice kept by name, "mary" or "owen" (kale-tts-1-nano's, which gear-kale speaks; an older "alba"
+// is read as mary), and keeping one; gear_voice_remembered gives mary for owen.
 void gear_voice_name(const char *dir, char *out, size_t size);
 void gear_voice_name_remember(const char *dir, const char *name);
 // The agent the window last sent to, and the host it ran on ("" for this machine), from

@@ -1042,7 +1042,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
     gear_model_path(models, GEAR_MODEL_SAY, path, sizeof path);
     ip.model_path = path;
     if (!(s.pocket = pt_init(&ip))) { SDL_snprintf(error, sizeof error, "Could not load %s: %s", path, pt_last_error()); send_text(&s, 'F', error); return 1; }
-    gear_model voice = gear_voice_remembered(models);  // (Pocket's, alba for owen, which it speaks when gear-kale cannot)
+    gear_model voice = gear_voice_remembered(models);  // (Pocket's, mary for owen, which it speaks when gear-kale cannot)
     gear_model_path(models, voice, path, sizeof path);
     s.voice = pt_voice_load(s.pocket, path, 0);
     SDL_strlcpy(s.models, models, sizeof s.models);
@@ -1441,10 +1441,10 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 break;
             }
             case 'V':
-                // (alba or mary, Pocket's; or owen, kale-tts-1-nano's, spoken by gear-kale)
-                SDL_strlcpy(s.voice_name, !SDL_strcmp(f->data, "mary") ? "mary" : !SDL_strcmp(f->data, "owen") ? "owen" : "alba", sizeof s.voice_name);
+                // (mary, Pocket's, or owen, kale-tts-1-nano's, spoken by gear-kale; anything else is mary)
+                SDL_strlcpy(s.voice_name, !SDL_strcmp(f->data, "owen") ? "owen" : "mary", sizeof s.voice_name);
                 gear_voice_name_remember(models, s.voice_name);
-                if (SDL_strcmp(s.voice_name, "owen")) voice = !SDL_strcmp(s.voice_name, "mary") ? GEAR_MODEL_VOICE_MARY : GEAR_MODEL_VOICE_ALBA, gear_model_path(models, voice, path, sizeof path);
+                if (SDL_strcmp(s.voice_name, "owen")) voice = GEAR_MODEL_VOICE_MARY, gear_model_path(models, voice, path, sizeof path);
                 else SDL_strlcpy(path, "kale:Owen", sizeof path);
                 SDL_LockMutex(s.lock);
                 SDL_free(s.next_voice);
