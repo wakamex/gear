@@ -156,7 +156,7 @@ static int read_text(const char *text) {
         }
         input[len] = 0;
     }
-    char *spoken = gear_pronounce_reply(input ? input : text);
+    char *spoken = gear_pronounce_reply(GEAR_BOOK_POCKET, input ? input : text);
     printf("%s\n", spoken);
     SDL_free(spoken);
     SDL_free(input);
@@ -224,7 +224,7 @@ static int listen_live(void) {
         for (gear_post r; feed && gear_feed_next(feed, route, &r); SDL_free(r.text)) {
             if (r.kind != GEAR_POST_REPLY) continue;
             if (!r.shown) printf("%s\n", r.text), fflush(stdout);
-            char *spoken = gear_pronounce_reply(r.text);
+            char *spoken = gear_pronounce_reply(GEAR_BOOK_POCKET, r.text);
             gear_say_speak(say, spoken);
             SDL_free(spoken);
         }

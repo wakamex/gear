@@ -318,10 +318,14 @@ static Uint32 text_id(const char *t) {
     return h;
 }
 
-// What is said of `reply` spoken: with the words taught their way, or with `as_written` without them.
+// The list of words taught for the voice in use: owen's own, or Pocket's (mary's).
+static gear_book book_of(const server *s) { return !SDL_strcmp(s->voice_name, "owen") ? GEAR_BOOK_OWEN : GEAR_BOOK_POCKET; }
+
+// What is said of `reply` spoken: with the words taught for the voice their way, or with `as_written`
+// without them.
 static void speak_as(server *s, const char *reply, bool as_written) {
     int *from = NULL;
-    char *spoken = as_written ? gear_speakable_map(reply, &from) : gear_pronounce_reply_map(reply, &from);
+    char *spoken = as_written ? gear_speakable_map(reply, &from) : gear_pronounce_reply_map(book_of(s), reply, &from);
     SDL_LockMutex(s->lock);
     // A new reply: its reference starts empty, as the phone's count of what it has played does.
     s->reply16_len = 0, s->phone_at = 0, s->since_at = 0, s->asked = false;
@@ -332,9 +336,7 @@ static void speak_as(server *s, const char *reply, bool as_written) {
     SDL_UnlockMutex(s->lock);
 }
 
-// (in kale-tts-1-nano's voice without the words taught, which are spellings for Pocket: it has its own
-// pronouncing dictionary)
-static void speak(server *s, const char *reply) { speak_as(s, reply, !SDL_strcmp(s->voice_name, "owen")); }
+static void speak(server *s, const char *reply) { speak_as(s, reply, false); }
 
 // What the phone's speaker plays over the next GEAR_FRAME samples of its microphone, by its last report.
 static void phone_played(server *s, float *out) {
@@ -1331,9 +1333,9 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 SDL_free(piece), SDL_free(bytes);
                 break;
             }
-            case 'J': {  // a word to say rightly: how it is taught to be said, and CMUdict's way
+            case 'J': {  // a word to say rightly: how it is taught to be said for the voice, and CMUdict's way
                 char said[128] = "", suggested[128] = "";
-                gear_pronounce_get(f->data, said, sizeof said);
+                gear_pronounce_get(book_of(&s), f->data, said, sizeof said);
                 gear_pronounce_suggest(models, f->data, suggested, sizeof suggested);
                 gs_jval *o = gs_jval_object();
                 gs_jval_set(o, "word", gs_jval_str(f->data));
@@ -1344,15 +1346,15 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
                 SDL_free(json), gs_jval_free(o);
                 break;
             }
-            case 'Y': {  // {"word", "say"} taught (an empty "say" forgets it), or "" for the list alone
+            case 'Y': {  // {"word", "say"} taught for the voice (an empty "say" forgets it), or "" for its list alone
                 gs_json *doc = *f->data ? gs_json_parse(f->data, f->len) : NULL;
                 if (doc) {
                     gs_jv o = gs_json_root(doc);
-                    if (!gear_pronounce_set(gs_json_str(gs_json_get(o, "word"), ""), gs_json_str(gs_json_get(o, "say"), "")))
+                    if (!gear_pronounce_set(book_of(&s), gs_json_str(gs_json_get(o, "word"), ""), gs_json_str(gs_json_get(o, "say"), "")))
                         send_text(&s, 'F', "could not keep that pronunciation");
                     gs_json_free(doc);
                 }
-                char *list = gear_pronounce_list();
+                char *list = gear_pronounce_list(book_of(&s));
                 send_text(&s, 'Y', list);
                 SDL_free(list);
                 break;

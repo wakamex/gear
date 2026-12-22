@@ -9,7 +9,7 @@
 //   'X' stop: what is being spoken stops, and nothing more of it comes
 //   'U' a message to speak (UTF-8), in place of what is being spoken: its speech comes as a reply's
 //   'W' the same as 'U' without the words taught ('Y'): how the speech says it by itself
-//   'J' a word, to ask how it is said: answered with 'J'
+//   'J' a word, to ask how the voice in use says it: answered with 'J'
 //   'D' a line for finding a fault (UTF-8), kept in phone-debug.log in gear's data folder
 //   'P' a piece of a file of more than 4 MB, sent in pieces of 4 MB: its name, a zero byte, the piece's
 //       bytes; the last piece comes as 'F', which keeps the whole (GEAR_FILE_MOST at most)
@@ -20,8 +20,8 @@
 //       nothing when no message has it or it cannot be read
 //   'C' {"to": the route, "action": one of a question's answers (from 'Z''s "actions")}: pressed, as
 //       its Telegram button is; a refusal comes back as 'F'
-//   'Y' {"word", "say"}: the word taught to be said so from now on (an empty "say" forgets it), or ""
-//       to ask for the list; answered with 'Y'
+//   'Y' {"word", "say"}: the word taught to be said so from now on by the voice in use, mary's (Pocket's)
+//       or owen's list (an empty "say" forgets it), or "" to ask for that list; answered with 'Y'
 //   'L' the agents there are, answered with 'G'
 //   'K' the number of the newest message the phone has (from 'K' below), sent on connecting: the
 //       messages after it come again as 'Z', so none sent to a connection that had died is lost

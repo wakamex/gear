@@ -764,7 +764,7 @@ static void take_replies(app *a) {
             SDL_free(a->reply);
             a->reply = SDL_strdup(p.text);
         }
-        char *spoken = gear_pronounce_reply(p.text);
+        char *spoken = gear_pronounce_reply(GEAR_BOOK_POCKET, p.text);
         gear_say_speak(a->say, spoken);
         SDL_free(spoken);
     }

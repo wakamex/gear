@@ -6,14 +6,17 @@
 
 typedef struct { char word[64], say[128]; } taught;
 enum { MOST = 1000 };
-static taught list[MOST];
-static int count;
-static SDL_Time loaded_at = -1;  // the file's time when it was read
+// Each voice's list (gear_book): Pocket's and owen's.
+static taught lists[2][MOST];
+static int counts[2];
+static SDL_Time loaded[2] = { -1, -1 };  // each file's time when it was read
 static SDL_Mutex *lock;
+static taught *list;  // the book in use, between begin and end
+static int *count;
 
-static void path_of(char *out, size_t size) {
+static void path_of(gear_book book, char *out, size_t size) {
     char *pref = SDL_GetPrefPath("wakamex", "gear");
-    SDL_snprintf(out, size, "%spronunciations.txt", pref ? pref : "");
+    SDL_snprintf(out, size, "%s%s", pref ? pref : "", book == GEAR_BOOK_OWEN ? "pronunciations-owen.txt" : "pronunciations.txt");
     SDL_free(pref);
 }
 
@@ -22,50 +25,52 @@ static void lower(char *s) {
 }
 
 // The list from the file, when it has changed since it was read (under the lock).
-static void refresh(void) {
+static void refresh(gear_book book) {
     char path[1100];
-    path_of(path, sizeof path);
+    path_of(book, path, sizeof path);
     SDL_PathInfo info;
     SDL_Time at = SDL_GetPathInfo(path, &info) ? info.modify_time : 0;
-    if (at == loaded_at) return;
-    loaded_at = at, count = 0;
+    if (at == loaded[book]) return;
+    loaded[book] = at, *count = 0;
     char *text = at ? SDL_LoadFile(path, NULL) : NULL, *save = NULL;
-    for (char *line = text ? SDL_strtok_r(text, "\n", &save) : NULL; line && count < MOST; line = SDL_strtok_r(NULL, "\n", &save)) {
+    for (char *line = text ? SDL_strtok_r(text, "\n", &save) : NULL; line && *count < MOST; line = SDL_strtok_r(NULL, "\n", &save)) {
         char *tab = SDL_strchr(line, '\t');
         if (!tab || tab == line || !tab[1]) continue;
         *tab = 0;
         size_t n = SDL_strlen(tab + 1);
         if (n && tab[n] == '\r') tab[n] = 0;
-        SDL_strlcpy(list[count].word, line, sizeof list[count].word), lower(list[count].word);
-        SDL_strlcpy(list[count].say, tab + 1, sizeof list[count].say);
-        count++;
+        SDL_strlcpy(list[*count].word, line, sizeof list[*count].word), lower(list[*count].word);
+        SDL_strlcpy(list[*count].say, tab + 1, sizeof list[*count].say);
+        (*count)++;
     }
     SDL_free(text);
 }
 
-static void begin(void) {
+static void begin(gear_book book) {
     static SDL_InitState once;
     if (SDL_ShouldInit(&once)) lock = SDL_CreateMutex(), SDL_SetInitialized(&once, true);
     SDL_LockMutex(lock);
-    refresh();
+    book = book == GEAR_BOOK_OWEN ? GEAR_BOOK_OWEN : GEAR_BOOK_POCKET;
+    list = lists[book], count = &counts[book];
+    refresh(book);
 }
 
 static void end(void) { SDL_UnlockMutex(lock); }
 
 static const taught *find(const char *word, size_t n) {
-    for (int i = 0; i < count; i++)
+    for (int i = 0; i < *count; i++)
         if (SDL_strlen(list[i].word) == n && !SDL_strncasecmp(list[i].word, word, n)) return &list[i];
     return NULL;
 }
 
 static bool letter(char c) { return SDL_isalpha((unsigned char)c); }  // (so "proton's" is the word and its 's)
 
-char *gear_pronounce(const char *text) { return gear_pronounce_map(text, NULL, NULL); }
+char *gear_pronounce(gear_book book, const char *text) { return gear_pronounce_map(book, text, NULL, NULL); }
 
 // `out_from[k]` for each byte k written: `from` of the text's byte it stands for (a taught word's
 // first), when there is a `from`.
-char *gear_pronounce_map(const char *text, const int *from, int **out_from) {
-    begin();
+char *gear_pronounce_map(gear_book book, const char *text, const int *from, int **out_from) {
+    begin(book);
     size_t cap = SDL_strlen(text) * 2 + 64, len = 0;
     char *out = SDL_malloc(cap);
     int *map = from ? SDL_malloc(cap * sizeof *map) : NULL;
@@ -110,60 +115,60 @@ char *gear_pronounce_map(const char *text, const int *from, int **out_from) {
     return out;
 }
 
-char *gear_pronounce_reply(const char *reply) { return gear_pronounce_reply_map(reply, NULL); }
+char *gear_pronounce_reply(gear_book book, const char *reply) { return gear_pronounce_reply_map(book, reply, NULL); }
 
-char *gear_pronounce_reply_map(const char *reply, int **from) {
+char *gear_pronounce_reply_map(gear_book book, const char *reply, int **from) {
     int *spoken_from = NULL;
-    char *spoken = gear_speakable_map(reply, from ? &spoken_from : NULL), *said = gear_pronounce_map(spoken, spoken_from, from);
+    char *spoken = gear_speakable_map(reply, from ? &spoken_from : NULL), *said = gear_pronounce_map(book, spoken, spoken_from, from);
     SDL_free(spoken), SDL_free(spoken_from);
     return said;
 }
 
-static bool save(void) {
+static bool save(gear_book book) {
     char path[1100];
-    path_of(path, sizeof path);
-    size_t cap = (size_t)count * 200 + 1, len = 0;
+    path_of(book, path, sizeof path);
+    size_t cap = (size_t)*count * 200 + 1, len = 0;
     char *text = SDL_malloc(cap);
     text[0] = 0;
-    for (int i = 0; i < count; i++) len += (size_t)SDL_snprintf(text + len, cap - len, "%s\t%s\n", list[i].word, list[i].say);
+    for (int i = 0; i < *count; i++) len += (size_t)SDL_snprintf(text + len, cap - len, "%s\t%s\n", list[i].word, list[i].say);
     bool ok = SDL_SaveFile(path, text, len);
     SDL_free(text);
     SDL_PathInfo info;
-    if (ok && SDL_GetPathInfo(path, &info)) loaded_at = info.modify_time;
+    if (ok && SDL_GetPathInfo(path, &info)) loaded[book] = info.modify_time;
     return ok;
 }
 
-bool gear_pronounce_set(const char *word, const char *say) {
+bool gear_pronounce_set(gear_book book, const char *word, const char *say) {
     char w[64];
     SDL_strlcpy(w, word, sizeof w), lower(w);
     if (!*w || SDL_strchr(w, ' ') || SDL_strchr(w, '\t') || SDL_strchr(say, '\t') || SDL_strchr(say, '\n')) return false;
-    begin();
+    begin(book);
     int at = -1;
-    for (int i = 0; i < count; i++)
+    for (int i = 0; i < *count; i++)
         if (!SDL_strcmp(list[i].word, w)) at = i;
     if (!*say) {
-        if (at >= 0) SDL_memmove(&list[at], &list[at + 1], (size_t)(count - at - 1) * sizeof *list), count--;
+        if (at >= 0) SDL_memmove(&list[at], &list[at + 1], (size_t)(*count - at - 1) * sizeof *list), (*count)--;
     } else {
-        if (at < 0 && count < MOST) at = count++;
+        if (at < 0 && *count < MOST) at = (*count)++;
         if (at >= 0) SDL_strlcpy(list[at].word, w, sizeof list[at].word), SDL_strlcpy(list[at].say, say, sizeof list[at].say);
     }
-    bool ok = save();
+    bool ok = save(book);
     end();
     return ok;
 }
 
-bool gear_pronounce_get(const char *word, char *out, size_t size) {
-    begin();
+bool gear_pronounce_get(gear_book book, const char *word, char *out, size_t size) {
+    begin(book);
     const taught *t = find(word, SDL_strlen(word));
     if (t) SDL_strlcpy(out, t->say, size);
     end();
     return t != NULL;
 }
 
-char *gear_pronounce_list(void) {
-    begin();
+char *gear_pronounce_list(gear_book book) {
+    begin(book);
     gs_jval *a = gs_jval_array();
-    for (int i = 0; i < count; i++) {
+    for (int i = 0; i < *count; i++) {
         gs_jval *o = gs_jval_object();
         gs_jval_set(o, "word", gs_jval_str(list[i].word));
         gs_jval_set(o, "say", gs_jval_str(list[i].say));

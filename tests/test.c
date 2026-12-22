@@ -556,15 +556,26 @@ static void test_pronounce(const char *tmp) {
     SDL_snprintf(data, sizeof data, "%spronounce", tmp);
     SDL_CreateDirectory(data);
     SDL_setenv_unsafe("XDG_DATA_HOME", data, 1);
-    CHECK(gear_pronounce_set("Proton", "Pro-tawn") && gear_pronounce_set("meson", "May-zawn"));
-    char *said = gear_pronounce("Protons and mesons; the proton's meson. Pro is not proton-like.");
+    CHECK(gear_pronounce_set(GEAR_BOOK_POCKET, "Proton", "Pro-tawn") && gear_pronounce_set(GEAR_BOOK_POCKET, "meson", "May-zawn"));
+    char *said = gear_pronounce(GEAR_BOOK_POCKET, "Protons and mesons; the proton's meson. Pro is not proton-like.");
     CHECK(!SDL_strcmp(said, "Pro-tawns and May-zawns; the Pro-tawn's May-zawn. Pro is not Pro-tawn-like."));
     if (SDL_strcmp(said, "Pro-tawns and May-zawns; the Pro-tawn's May-zawn. Pro is not Pro-tawn-like.")) fprintf(stderr, "pronounce: %s\n", said);
     SDL_free(said);
-    CHECK(gear_pronounce_set("meson", ""));
-    said = gear_pronounce("a meson");
+    CHECK(gear_pronounce_set(GEAR_BOOK_POCKET, "meson", ""));
+    said = gear_pronounce(GEAR_BOOK_POCKET, "a meson");
     CHECK(!SDL_strcmp(said, "a meson"));
     SDL_free(said);
+    // owen's book is its own: a word taught for one voice is said as written by the other.
+    CHECK(gear_pronounce_set(GEAR_BOOK_OWEN, "decompile", "de-com-pile"));
+    said = gear_pronounce(GEAR_BOOK_OWEN, "We decompile the proton.");
+    CHECK(!SDL_strcmp(said, "We de-com-pile the proton."));
+    SDL_free(said);
+    said = gear_pronounce(GEAR_BOOK_POCKET, "We decompile the proton.");
+    CHECK(!SDL_strcmp(said, "We decompile the Pro-tawn."));
+    SDL_free(said);
+    char *owen = gear_pronounce_list(GEAR_BOOK_OWEN);
+    CHECK(owen && SDL_strstr(owen, "decompile") && !SDL_strstr(owen, "proton"));
+    SDL_free(owen);
     SDL_unsetenv_unsafe("XDG_DATA_HOME");
 }
 

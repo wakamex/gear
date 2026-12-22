@@ -995,7 +995,10 @@ static void take_frame(app *a, char type, char *data, uint32_t len) {
         if (doc) {
             SDL_strlcpy(a->target, gs_json_str(gs_json_get(gs_json_root(doc), "target"), ""), sizeof a->target);
             SDL_strlcpy(a->tab, gs_json_str(gs_json_get(gs_json_root(doc), "tab"), ""), sizeof a->tab);
-            SDL_strlcpy(a->voice, gs_json_str(gs_json_get(gs_json_root(doc), "voice"), "mary"), sizeof a->voice);
+            const char *voice = gs_json_str(gs_json_get(gs_json_root(doc), "voice"), "mary");
+            // (each voice has its own words taught: the list shown, and the word looked up, for the new one)
+            if (SDL_strcmp(voice, a->voice) && a->teaching) gp_link_send(a->link, 'Y', "", 0), a->looked_up[0] = 0;
+            SDL_strlcpy(a->voice, voice, sizeof a->voice);
             gs_jv o = gs_json_root(doc);
             SDL_strlcpy(a->hear, gs_json_str(gs_json_get(o, "hear"), ""), sizeof a->hear);
             SDL_strlcpy(a->device, gs_json_str(gs_json_get(o, "device"), ""), sizeof a->device);
@@ -2624,7 +2627,15 @@ static void pronunciation_panel(gs_ui *ui, app *a, gs_rect area) {
     gs_rect head = gs_cut_top(&in, px * 2);
     gs_rect close = gs_cut_right(&head, gs_ui_text_width(ui, "close", px) + 16);
     gs_ui_text(ui, close, "close", px, gs_ui_hovered(ui, close) ? ACCENT : TEXT, 1);
-    gs_ui_text(ui, head, "Pronunciation", px, DIM, -1);
+    // Each voice's own words, as its model goes wrong on its own: the voice they are for, a tap on it
+    // switching to the other, as at the top of the screen.
+    const char *voice = a->voice[0] ? a->voice : "mary";
+    char title[64];
+    SDL_snprintf(title, sizeof title, "Pronunciation for %s", voice);
+    gs_rect title_r = gs_cut_left(&head, gs_ui_text_width(ui, title, px) + 8);
+    gs_ui_text(ui, title_r, title, px, gs_ui_hovered(ui, title_r) ? ACCENT : DIM, -1);
+    const char *other = !SDL_strcmp(voice, "owen") ? "mary" : "owen";
+    if (gs_ui_clicked(ui, title_r) && a->link && gp_link_status(a->link, NULL, 0) == GP_OPEN) gp_link_send(a->link, 'V', other, (uint32_t)SDL_strlen(other));
     bool done = gs_ui_clicked(ui, close) || gs_ui_key(ui, SDLK_AC_BACK, 0) || gs_ui_key(ui, SDLK_ESCAPE, 0);
     float row = px * 2.4f;
     char before[64];
