@@ -73,8 +73,7 @@ static bool letter(char c) { return SDL_isalpha((unsigned char)c); }  // (so "pr
 // every time: "The agent read the file" is past, "please read it" and "read-only" are not. Started once and
 // kept, it is given the text as one line and answers with each "read"'s byte offsets and reading. Without it
 // the text is said as written. Its small language model (GEAR_MODEL_READ, downloaded with the models),
-// when it is there, answers where it is sure and the rules elsewhere: right on 376 of 400 "read"s in agent replies
-// against 360 by the rules alone, in 31 ms a sentence. It takes up to 0.44 s to start, so the hub starts it
+// when it is there, answers where it is sure and the rules elsewhere, in 31 ms a sentence. It takes up to 0.44 s to start, so the hub starts it
 // at once (gear_pronounce_start).
 
 static SDL_Process *redreed;

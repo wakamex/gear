@@ -42,10 +42,10 @@ static const gear_model_file files[GEAR_MODEL_COUNT] = {
         "CMUdict, the Carnegie Mellon pronouncing dictionary, for suggesting how a word is said (BSD 2-clause)",
     },
     [GEAR_MODEL_READ] = {
-        "distilroberta-base-Q4_0.gguf",
-        "https://huggingface.co/wakamex/redreed-distilroberta-gguf/resolve/4e1be1aaefce545da853d3992a06e30f9bf87a8e/distilroberta-base-Q4_0.gguf",
-        48184000, "7d2ab32988c88555c3a7ac42cd94858041cccc86e25fa7272821aa84ac351e2c",
-        "DistilRoBERTa in 4 bits, for redreed to tell \"read\" said \"red\" from \"reed\" (Apache 2.0)",
+        "redreed-distilroberta-Q4_0.gguf",
+        "https://huggingface.co/wakamex/redreed-distilroberta-gguf/resolve/517725c03b4315a81c58a22e64ad7f5473d33f76/redreed-distilroberta-Q4_0.gguf",
+        48183968, "02448f1fd9b7d4fa5d413872fdf91776a3da0693622db92d5076a6abd9bf9520",
+        "DistilRoBERTa in 4 bits, trained further for redreed to tell \"read\" said \"red\" from \"reed\" (Apache 2.0)",
     },
 };
 
