@@ -970,7 +970,7 @@ static float message_pictures(gs_ui *ui, app *a, const entry *e, float x, float 
 // A picture saved where the system's save dialog says (a file, or on Android a document), from a copy
 // of its bytes taken when the dialog opened; how it went shows in the picture's view.
 typedef struct { void *bytes; size_t len; } picture_copy;
-static SDL_AtomicInt picture_saved;  // 0 nothing yet, 1 saved, 2 not saved
+static SDL_AtomicInt picture_saved;  // 0 nothing yet, 1 saved, 2 not saved, 3 not opened
 
 static void save_picture(void *user, const char *const *files, int filter) {
     (void)filter;
@@ -983,6 +983,43 @@ static void save_picture(void *user, const char *const *files, int filter) {
     }
     SDL_free(c->bytes), SDL_free(c);
 }
+
+#ifndef SDL_PLATFORM_ANDROID
+// Hands a copy of a picture or video, kept under opened/ in the app's folder until the next start, to the
+// program the system opens such files with. The copy's ending is the one its bytes show, never the
+// name's, since the system runs some kinds of file rather than showing them.
+static void open_copy(app *a, const char *from, const char *name, const void *bytes, size_t len) {
+    const unsigned char *b = bytes;
+    const char *kind = len > 8 && !SDL_memcmp(b, "\x89PNG", 4) ? "png" : len > 3 && !SDL_memcmp(b, "\xff\xd8\xff", 3) ? "jpg"
+                     : len > 6 && !SDL_memcmp(b, "GIF8", 4) ? "gif" : len > 12 && !SDL_memcmp(b, "RIFF", 4) && !SDL_memcmp(b + 8, "WEBP", 4) ? "webp"
+                     : len > 12 && !SDL_memcmp(b + 4, "ftyp", 4) ? "mp4" : NULL;
+    char path[1600], plain[128];
+    SDL_utf8strlcpy(plain, name, sizeof plain);
+    char *dot = SDL_strrchr(plain, '.');
+    if (dot) *dot = 0;
+    for (char *c = plain; *c; c++)
+        if ((unsigned char)*c < 32 || SDL_strchr("/\\:*?\"<>|", *c)) *c = '_';
+    settings_path(a, path, sizeof path, "opened");
+    SDL_CreateDirectory(path);
+    size_t n = SDL_strlen(path);
+    SDL_snprintf(path + n, sizeof path - n, "/%08x-%s.%s", (unsigned)SDL_murmur3_32(from, SDL_strlen(from), 0), plain, kind ? kind : "");
+    // (one opened before is there already, and may be held by the program showing it)
+    SDL_PathInfo there;
+    bool ok = kind && ((SDL_GetPathInfo(path, &there) && there.size == len) || SDL_SaveFile(path, bytes, len)) && SDL_OpenURL(path);
+    if (!ok) SDL_Log("could not open %s: %s", path, kind ? SDL_GetError() : "not a kind of file it knows");
+    SDL_SetAtomicInt(&picture_saved, ok ? 0 : 3);
+}
+
+// The copies opened in earlier runs, removed; one a program still holds stays until a later start.
+static void clear_opened(app *a) {
+    char folder[1100], path[1600];
+    settings_path(a, folder, sizeof folder, "opened");
+    int count = 0;
+    char **old = SDL_GlobDirectory(folder, "*", 0, &count);
+    for (int i = 0; i < count; i++) SDL_snprintf(path, sizeof path, "%s/%s", folder, old[i]), SDL_RemovePath(path);
+    SDL_free(old);
+}
+#endif
 
 // One frame from the computer, handled.
 static void take_frame(app *a, char type, char *data, uint32_t len) {
@@ -2031,18 +2068,28 @@ static void table_screen(gs_ui *ui, app *a, gs_rect area) {
                 SDL_ShowSaveFileDialog(save_picture, c, main_window, &kind, 1, the_video.name);
             } else SDL_free(c);
         }
+#ifndef SDL_PLATFORM_ANDROID
+        gs_cut_right(&head, 8);
+        gs_rect open = gs_cut_right(&head, gs_ui_text_width(ui, "open", px) + 16);
+        gs_ui_text(ui, open, "open", px, the_video.bytes && gs_ui_hovered(ui, open) ? ACCENT : the_video.bytes ? TEXT : DIM, 1);
+        if (the_video.bytes && gs_ui_clicked(ui, open)) {
+            if (the_video.movie) gs_movie_play(the_video.movie, false);  // (not heard twice)
+            open_copy(a, the_video.path, the_video.name, the_video.bytes, the_video.len);
+        }
+#endif
         gs_movie *m = the_video.movie;
         char status[160];
         int saved = SDL_GetAtomicInt(&picture_saved);
         if (saved == 1) SDL_strlcpy(status, "saved", sizeof status);
         else if (saved == 2) SDL_strlcpy(status, "could not save it", sizeof status);
+        else if (saved == 3) SDL_strlcpy(status, "could not open it", sizeof status);
         else if (the_video.failed) SDL_strlcpy(status, "this video is not one the app can play (H.264 MP4)", sizeof status);
         else if (!m) SDL_snprintf(status, sizeof status, "loading: %.1f MB come", coming && !SDL_strcmp(coming, the_video.path) ? (double)coming_len / (1024 * 1024) : 0.0);
         else {
             int now = (int)gs_movie_position(m), all = (int)gs_movie_length(m);
             SDL_snprintf(status, sizeof status, "%d:%02d / %d:%02d, tap to %s", now / 60, now % 60, all / 60, all % 60, gs_movie_playing(m) ? "pause" : "play");
         }
-        gs_ui_text(ui, head, status, small, saved == 2 || the_video.failed ? OVER : DIM, -1);
+        gs_ui_text(ui, head, status, small, saved >= 2 || the_video.failed ? OVER : DIM, -1);
         gs_cut_top(&r, 6);
         if (m) {
             int vw, vh;
@@ -2076,14 +2123,21 @@ static void table_screen(gs_ui *ui, app *a, gs_rect area) {
             SDL_DialogFileFilter kind = { dot && SDL_strcasecmp(dot, ".png") ? "JPEG picture" : "PNG picture", dot && SDL_strcasecmp(dot, ".png") ? "jpg;jpeg" : "png" };
             SDL_ShowSaveFileDialog(save_picture, c, main_window, &kind, 1, a->viewing_name[0] ? a->viewing_name : NULL);
         }
+#ifndef SDL_PLATFORM_ANDROID
+        gs_cut_right(&head, 8);
+        gs_rect open = gs_cut_right(&head, gs_ui_text_width(ui, "open", px) + 16);
+        gs_ui_text(ui, open, "open", px, gs_ui_hovered(ui, open) ? ACCENT : TEXT, 1);
+        if (gs_ui_clicked(ui, open) && pictures && (bytes = gs_images_file(pictures, a->viewing, &len)))
+            open_copy(a, a->viewing, a->viewing_name, bytes, len), SDL_free(bytes);
+#endif
         int saved = SDL_GetAtomicInt(&picture_saved);
-        gs_ui_text(ui, head, saved == 1 ? "saved" : saved == 2 ? "could not save it" : "pinch or scroll to zoom", small, saved == 2 ? OVER : DIM, -1);
+        gs_ui_text(ui, head, saved == 1 ? "saved" : saved == 2 ? "could not save it" : saved == 3 ? "could not open it" : "pinch or scroll to zoom", small, saved >= 2 ? OVER : DIM, -1);
         gs_cut_top(&r, 6);
         int w, h;
         SDL_Texture *t = pictures ? gs_images_full(pictures, a->viewing, &w, &h) : NULL;
         bool beside = t && gs_ui_image_view(ui, r, a->viewing, t);
         if (beside || gs_ui_clicked(ui, close) || gs_ui_key(ui, SDLK_ESCAPE, 0) || gs_ui_key(ui, SDLK_AC_BACK, 0))
-            SDL_free(a->viewing), a->viewing = NULL, a->viewing_picture = false;
+            SDL_free(a->viewing), a->viewing = NULL, a->viewing_picture = false, SDL_SetAtomicInt(&picture_saved, 0);
         return;
     }
     gs_ui_text(ui, head, "drag or scroll to see all of it", small, DIM, -1);
@@ -3003,6 +3057,9 @@ int main(int argc, char **argv) {
     debugging = a.debug;
     bool keyed = load_key(&a);
     if (!shot) {
+#ifndef SDL_PLATFORM_ANDROID
+        clear_opened(&a);
+#endif
         load_history(&a), load_unread(&a), load_muted(&a);
         char path[1100];
         settings_path(&a, path, sizeof path, "seen.txt");
@@ -3160,7 +3217,7 @@ int main(int argc, char **argv) {
                 if (next) a.lines[0].start = (int)(heard - t), a.lines[0].end = (int)(next - t), a.lines[0].at = 0, a.line_count = 1, a.lines_of = t;
                 break;
             }
-    if (shot && !SDL_strcmp(argv[3], "picture")) {  // (an agent's message with a picture attached, the picture here already)
+    if (shot && !SDL_strncmp(argv[3], "picture", 7)) {  // (an agent's message with a picture attached, the picture here already; "pictureview", it whole)
         char path[1100], files[1200];
         SDL_snprintf(path, sizeof path, "%savatars/cactus-rest.png", SDL_GetBasePath());
         SDL_snprintf(files, sizeof files, "%s\tcactus.png\n", path);
@@ -3170,6 +3227,7 @@ int main(int argc, char **argv) {
         size_t n = 0;
         void *bytes = SDL_LoadFile(path, &n);
         if (bytes) gs_images_put(pictures, path, bytes, n), had_pictures[had_count++] = SDL_murmur3_32(path, SDL_strlen(path), 0), SDL_free(bytes);
+        if (!SDL_strcmp(argv[3], "pictureview")) a.viewing = SDL_strdup(path), a.viewing_picture = true, SDL_strlcpy(a.viewing_name, "cactus.png", sizeof a.viewing_name);
     }
     if (shot && !SDL_strcmp(argv[3], "type")) SDL_strlcpy(a.typed, "Can you check whether the phone build passed, and if it did, install it on the PC too?", sizeof a.typed), gs_ui_focus(ui, "compose");
     if (shot && !SDL_strcmp(argv[3], "swipe")) sw.axis = 1, sw.size = 400, sw.off = -170, beside(&a, 1, sw.around[1], sizeof sw.around[1]);  // (40% of the way to the next)
