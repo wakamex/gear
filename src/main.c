@@ -39,7 +39,7 @@ static const char usage[] =
     "                                          between connections, which gear serve passes it\n"
     "       gear serve                         for a client over SSH (the Android app): framed audio and text on\n"
     "                                          standard input and output, as src/serve.h describes\n"
-    "       gear read TEXT|-                   what would be read aloud of a reply (- reads standard input)\n"
+    "       gear read TEXT|-                   what would be said of a reply in the voice in use (- reads standard input)\n"
     "       gear hear FILE.wav                 the pipeline on a recording, as if spoken\n"
     "       gear say TEXT OUT.wav              speak TEXT through the player, recorded to OUT.wav\n"
     "       gear interrupt TEXT MIC.wav OUT.wav  speak TEXT while MIC.wav plays as the microphone\n"
@@ -156,7 +156,11 @@ static int read_text(const char *text) {
         }
         input[len] = 0;
     }
-    char *spoken = gear_pronounce_reply(GEAR_BOOK_POCKET, input ? input : text);
+    // (as the voice in use would be given it: owen and mary have their own words taught)
+    char voice[32] = "";
+    const char *dir = gear_models_dir();
+    if (dir) gear_voice_name(dir, voice, sizeof voice);
+    char *spoken = gear_pronounce_reply(SDL_strcmp(voice, "owen") ? GEAR_BOOK_POCKET : GEAR_BOOK_OWEN, input ? input : text);
     printf("%s\n", spoken);
     SDL_free(spoken);
     SDL_free(input);

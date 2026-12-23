@@ -66,29 +66,34 @@ static const taught *find(const char *word, size_t n) {
 
 static bool letter(char c) { return SDL_isalpha((unsigned char)c); }  // (so "proton's" is the word and its 's)
 
-// ---- "read" as it is said ----
+// ---- Words spelled two ways, as they are said ----
 //
-// redreed (https://github.com/wakamex/redreed, installed beside gear) says from a sentence's grammar whether
-// each "read" in it is "red" (past) or "reed" (present, base form, noun), which no speech model gets right
-// every time: "The agent read the file" is past, "please read it" and "read-only" are not. Started once and
-// kept, it is given the text as one line and answers with each "read"'s byte offsets and reading. Without it
-// the text is said as written. Its small language model (GEAR_MODEL_READ, downloaded with the models),
-// when it is there, answers where it is sure and the rules elsewhere, in 31 ms a sentence. It takes up to 0.44 s to start, so the hub starts it
+// redreed (https://github.com/wakamex/redreed, installed beside gear) says from a sentence which way each
+// "read" is said, "red" (past) or "reed" (present, base form, noun), which no speech model gets right every
+// time: "The agent read the file" is past, "please read it" and "read-only" are not; and the same for 38
+// other words such as live, close, record, use and resume. Started once and kept, it is given the text as
+// one line and answers with the letters to replace (byte offsets) and what to write there, its capitals
+// right ("read-only" as "reed" for its first four letters, "record" as "rekord" or "recoard"). The other
+// words' spellings are chosen for owen's front end ("clohss", "yoose"), so mary is given "read" alone.
+// Without redreed the text is said as written. Its small language model (GEAR_MODEL_READ, downloaded with
+// the models), when it is there, answers where it is sure and the rules elsewhere, in 43 ms a reply on
+// average; a word it is unsure of is left as written. It takes up to 0.44 s to start, so the hub starts it
 // at once (gear_pronounce_start).
 
 static SDL_Process *redreed;
 static bool redreed_missing;  // (it did not start: not tried again)
 static bool redreed_model, redreed_rules;  // (started with its model; the model failed it, so the rules alone)
-enum { MOST_READS = 256 };
-typedef struct { int at; bool red; } said_read;  // where the letters "read" are in the text, and how said
+enum { MOST_SAID = 256 };
+typedef struct { int from, to; char say[32]; } said;  // the text's bytes from..to, to be written as `say`
 
 static void redreed_stop(void) {
     if (redreed) SDL_KillProcess(redreed, true), SDL_DestroyProcess(redreed), redreed = NULL;
 }
 
-// Each "read" of `text` and how it is said, into `out`; the count, 0 when redreed cannot say (under the lock).
-static int redreed_reads(const char *text, said_read *out) {
-    if (redreed_missing || !SDL_strcasestr(text, "read")) return 0;
+// Each word of `text` redreed spells as it is said, into `out` in order; the count, 0 when redreed cannot
+// say (under the lock).
+static int redreed_says(const char *text, said *out) {
+    if (redreed_missing) return 0;
     if (!redreed) {
         char path[1200];
         const char *base = SDL_GetBasePath();
@@ -122,36 +127,38 @@ static int redreed_reads(const char *text, said_read *out) {
         if (got == sizeof answer - 1) { ok = false; break; }
         size_t k = SDL_ReadIO(out_io, answer + got, 1);
         if (k) { got += k; continue; }
-        if (SDL_GetIOStatus(out_io) != SDL_IO_STATUS_NOT_READY || SDL_GetTicks() - since > 2000) ok = false;
+        if (SDL_GetIOStatus(out_io) != SDL_IO_STATUS_NOT_READY || SDL_GetTicks() - since > 5000) ok = false;  // (2.15 s at most seen, with the computer busy)
         else SDL_Delay(1);
     }
     if (!ok) {  // (started again next time, or at once by the rules alone if its model was what failed)
         SDL_Log(redreed_model ? "redreed stopped with its model %s: the rules alone from now" : "redreed stopped: \"read\" is said as written", gear_model_info(GEAR_MODEL_READ)->name);
         redreed_stop();
-        if (redreed_model) return redreed_rules = true, redreed_reads(text, out);
+        if (redreed_model) return redreed_rules = true, redreed_says(text, out);
         return 0;
     }
     answer[got] = 0;
-    // START END SENSE triples; the letters "read" are at a compound's start ("read-only") or end ("re-read").
+    // START END SPELLING triples, in order through the text.
     int count = 0;
-    for (char *c = answer; count < MOST_READS;) {
+    for (char *c = answer; count < MOST_SAID;) {
         char *e;
         long a = SDL_strtol(c, &e, 10);
         if (e == c) break;
         long b = SDL_strtol(e, &c, 10);
         while (*c == ' ') c++;
-        bool red = !SDL_strncmp(c, "red", 3) && (c[3] == ' ' || c[3] == '\n' || !c[3]);
+        const char *word = c;
         while (*c && *c != ' ' && *c != '\n') c++;
-        if (a < 0 || b > (long)n || b - a < 4) continue;
-        out[count++] = (said_read){ (int)(SDL_strncasecmp(text + a, "read", 4) ? b - 4 : a), red };
+        if (a < (count ? out[count - 1].to : 0) || b <= a || b > (long)n || c == word || c - word >= (long)sizeof out->say) continue;
+        out[count] = (said){ (int)a, (int)b, "" };
+        SDL_memcpy(out[count].say, word, (size_t)(c - word));
+        count++;
     }
     return count;
 }
 
 void gear_pronounce_start(void) {
-    said_read reads[MOST_READS];
+    said says[MOST_SAID];
     begin(GEAR_BOOK_POCKET);
-    redreed_reads("read", reads);
+    redreed_says("read", says);
     end();
 }
 
@@ -161,8 +168,17 @@ char *gear_pronounce(gear_book book, const char *text) { return gear_pronounce_m
 // first), when there is a `from`.
 char *gear_pronounce_map(gear_book book, const char *text, const int *from, int **out_from) {
     begin(book);
-    said_read reads[MOST_READS];
-    int read_count = redreed_reads(text, reads);
+    said says[MOST_SAID];
+    int said_count = redreed_says(text, says), next = 0;
+    if (book != GEAR_BOOK_OWEN) {  // (mary: "read" and its compounds alone, "re-red", "mis-red")
+        int kept = 0;
+        for (int k = 0; k < said_count; k++) {
+            char letters[64];
+            SDL_strlcpy(letters, text + says[k].from, (size_t)SDL_min(says[k].to - says[k].from + 1, (int)sizeof letters));
+            if (SDL_strcasestr(letters, "read")) says[kept++] = says[k];
+        }
+        said_count = kept;
+    }
     size_t cap = SDL_strlen(text) * 2 + 64, len = 0;
     char *out = SDL_malloc(cap);
     int *map = from ? SDL_malloc(cap * sizeof *map) : NULL;
@@ -171,28 +187,25 @@ char *gear_pronounce_map(gear_book book, const char *text, const int *from, int 
         if (map) map[k] = from[i]; \
     } while (0)
     for (const char *s = text; *s;) {
+        // A word as redreed spells it, before the taught words.
+        while (next < said_count && says[next].from < (int)(s - text)) next++;
+        if (next < said_count && says[next].from == (int)(s - text)) {
+            const said *r = &says[next++];
+            size_t sn = SDL_strlen(r->say);
+            if (len + sn + 8 >= cap) cap = (len + sn + 8) * 2, out = SDL_realloc(out, cap), map = map ? SDL_realloc(map, cap * sizeof *map) : NULL;
+            for (size_t k = 0; k < sn; k++) MAPPED(len + k, r->from);
+            SDL_memcpy(out + len, r->say, sn), len += sn;
+            s = text + r->to;
+            goto room;
+        }
         if (!letter(*s)) { MAPPED(len, s - text); out[len++] = *s++; goto room; }
         const char *e = s;
         while (letter(*e)) e++;
+        bool part = next < said_count && says[next].from < (int)(e - text);  // (a word redreed spells part of)
+        if (part) e = text + says[next].from;
         size_t n = (size_t)(e - s);
         // The word, or its plural: "protons" as the taught "proton" and its "s".
-        // "read" as redreed says it is said, its capitals kept: Red, RED.
-        const said_read *r = NULL;
-        for (int k = 0; n == 4 && k < read_count && !r; k++)
-            if (reads[k].at == (int)(s - text)) r = &reads[k];
-        if (r) {
-            char said[5];
-            SDL_strlcpy(said, r->red ? "red" : "reed", sizeof said);
-            size_t sn = SDL_strlen(said);
-            for (size_t k = 0; k < sn; k++)
-                if (SDL_isupper((unsigned char)s[SDL_min(k, (size_t)3)]) && (k == 0 || SDL_isupper((unsigned char)s[1]))) said[k] = (char)SDL_toupper((unsigned char)said[k]);
-            if (len + sn + 8 >= cap) cap = (len + sn + 8) * 2, out = SDL_realloc(out, cap), map = map ? SDL_realloc(map, cap * sizeof *map) : NULL;
-            for (size_t k = 0; k < sn; k++) MAPPED(len + k, s - text);
-            SDL_memcpy(out + len, said, sn), len += sn;
-            s = e;
-            goto room;
-        }
-        const taught *t = find(s, n);
+        const taught *t = part ? NULL : find(s, n);
         size_t stem = n;
         if (!t && n > 2 && (e[-1] == 's' || e[-1] == 'S')) t = find(s, stem = n - 1);
         if (!t && n > 3 && (e[-1] == 's' || e[-1] == 'S') && (e[-2] == 'e' || e[-2] == 'E')) t = find(s, stem = n - 2);
