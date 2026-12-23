@@ -956,8 +956,22 @@ static void hub_path(char *out, size_t size) {
 int gear_serve_proxy(void) {
     struct sockaddr_un at = { .sun_family = AF_UNIX };
     hub_path(at.sun_path, sizeof at.sun_path);
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0 || connect(fd, (struct sockaddr *)&at, sizeof at) < 0) { if (fd >= 0) close(fd); return -1; }
+    // Where the hub is set up as a user service, it is waited for, up to 30 s: after a reboot a client
+    // can come before the hub has made its socket, and would otherwise be served apart from it.
+    char unit[1100];
+    const char *config = SDL_getenv("XDG_CONFIG_HOME"), *home = SDL_getenv("HOME");
+    if (config && *config) SDL_snprintf(unit, sizeof unit, "%s/systemd/user/gear-hub.service", config);
+    else SDL_snprintf(unit, sizeof unit, "%s/.config/systemd/user/gear-hub.service", home ? home : "");
+    bool set_up = access(unit, F_OK) == 0;
+    int fd = -1;
+    for (int tries = 0;; tries++) {
+        fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd >= 0 && connect(fd, (struct sockaddr *)&at, sizeof at) == 0) break;
+        if (fd >= 0) close(fd);
+        if (!set_up || tries == 300) return -1;
+        if (!tries) fprintf(stderr, "gear: waiting for the hub at %s\n", at.sun_path);
+        SDL_Delay(100);
+    }
     // Both ways until either end closes.
     char buf[65536];
     struct pollfd p[2] = { { .fd = 0, .events = POLLIN }, { .fd = fd, .events = POLLIN } };

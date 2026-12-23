@@ -87,5 +87,6 @@ enum { GEAR_PICTURE_MOST = 256 * 1024 * 1024, GEAR_PICTURE_PIECE = 512 * 1024 };
 // messages giving each phone what it missed ('K').
 int gear_serve(const char *models, int hear_threads, int say_threads, bool hub);
 // `gear serve` with a hub running: standard input and output passed to the hub's socket until either
-// end closes. -1 when no hub answers, for serving here instead.
+// end closes, waiting up to 30 s for the hub where it is set up as a user service (gear-hub.service in
+// ~/.config/systemd/user), as after a reboot. -1 when no hub answers, for serving here instead.
 int gear_serve_proxy(void);
