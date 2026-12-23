@@ -417,6 +417,10 @@ int main(int argc, char **argv) {
         return gear_window(&o);
     }
     if (opt.countdown < 0) opt.countdown = 3;
+    // The hub and serve play and record nothing here, only for a phone: with no audio devices to follow,
+    // another program's devices coming and going (a second gear's window opening) cannot stop them.
+    // (PipeWire's device thread hit an SDL assertion on such a change and aborted the hub.)
+    if (!SDL_strcmp(args[0], "hub") || !SDL_strcmp(args[0], "serve")) SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     if (!SDL_Init(SDL_INIT_AUDIO | SDL_INIT_EVENTS)) { fprintf(stderr, "gear: %s\n", SDL_GetError()); return 1; }
     int rc = 2;
     if (!SDL_strcmp(args[0], "fetch") && nargs == 1) rc = fetch();
