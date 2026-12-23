@@ -1018,6 +1018,7 @@ int gear_serve(const char *models, int hear_threads, int say_threads, bool hub) 
         load_log();
         load_shared();
         load_cast();
+        if (hub) gear_pronounce_start();
     }
     // Everything Panetone posts to the user's channels, from where the hub last stopped (hub-feed-seq),
     // shown on the phone as Telegram shows it.

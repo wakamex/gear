@@ -11,6 +11,8 @@
 
 typedef enum { GEAR_BOOK_POCKET, GEAR_BOOK_OWEN } gear_book;
 
+// Starts redreed, which says each "read" as "red" or "reed", so the first reply is not kept waiting for it.
+void gear_pronounce_start(void);
 // `text` with each taught word replaced by how to say it, matched whole and in any case, with a
 // plural's "s" or "es" kept after it and a capital first letter kept. SDL_free it.
 char *gear_pronounce(gear_book book, const char *text);

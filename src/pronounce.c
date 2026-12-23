@@ -2,6 +2,7 @@
 #include <SDL3/SDL.h>
 #include <string.h>
 #include "gs_json.h"
+#include "models.h"
 #include "speakable.h"
 
 typedef struct { char word[64], say[128]; } taught;
@@ -71,10 +72,15 @@ static bool letter(char c) { return SDL_isalpha((unsigned char)c); }  // (so "pr
 // each "read" in it is "red" (past) or "reed" (present, base form, noun), which no speech model gets right
 // every time: "The agent read the file" is past, "please read it" and "read-only" are not. Started once and
 // kept, it is given the text as one line and answers with each "read"'s byte offsets and reading. Without it
-// the text is said as written.
+// the text is said as written. Its small language model, REDREED_MODEL in the models folder when it is
+// there, answers where it is sure and the rules elsewhere: right on 376 of 400 "read"s in agent replies
+// against 360 by the rules alone, in 31 ms a sentence. It takes up to 0.44 s to start, so the hub starts it
+// at once (gear_pronounce_start).
+#define REDREED_MODEL "distilroberta-base-Q4_0.gguf"
 
 static SDL_Process *redreed;
 static bool redreed_missing;  // (it did not start: not tried again)
+static bool redreed_model, redreed_rules;  // (started with its model; the model failed it, so the rules alone)
 enum { MOST_READS = 256 };
 typedef struct { int at; bool red; } said_read;  // where the letters "read" are in the text, and how said
 
@@ -89,7 +95,12 @@ static int redreed_reads(const char *text, said_read *out) {
         char path[1200];
         const char *base = SDL_GetBasePath();
         SDL_snprintf(path, sizeof path, "%sredreed", base ? base : "");
-        const char *args[] = { path, "--spans", NULL };
+        // (its language model, in the models folder, answers where it is sure, and the rules elsewhere)
+        char model[1200];
+        const char *dir = gear_models_dir();
+        SDL_snprintf(model, sizeof model, "%s/%s", dir ? dir : "", REDREED_MODEL);
+        redreed_model = !redreed_rules && dir && SDL_GetPathInfo(model, NULL);
+        const char *args[] = { path, "--spans", redreed_model ? "--model" : NULL, model, NULL };
         SDL_PropertiesID p = SDL_CreateProperties();
         SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
         SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
@@ -116,7 +127,12 @@ static int redreed_reads(const char *text, said_read *out) {
         if (SDL_GetIOStatus(out_io) != SDL_IO_STATUS_NOT_READY || SDL_GetTicks() - since > 2000) ok = false;
         else SDL_Delay(1);
     }
-    if (!ok) { SDL_Log("redreed stopped: \"read\" is said as written"); redreed_stop(); return 0; }  // (started again next time)
+    if (!ok) {  // (started again next time, or at once by the rules alone if its model was what failed)
+        SDL_Log(redreed_model ? "redreed stopped with its model %s: the rules alone from now" : "redreed stopped: \"read\" is said as written", REDREED_MODEL);
+        redreed_stop();
+        if (redreed_model) return redreed_rules = true, redreed_reads(text, out);
+        return 0;
+    }
     answer[got] = 0;
     // START END SENSE triples; the letters "read" are at a compound's start ("read-only") or end ("re-read").
     int count = 0;
@@ -132,6 +148,13 @@ static int redreed_reads(const char *text, said_read *out) {
         out[count++] = (said_read){ (int)(SDL_strncasecmp(text + a, "read", 4) ? b - 4 : a), red };
     }
     return count;
+}
+
+void gear_pronounce_start(void) {
+    said_read reads[MOST_READS];
+    begin(GEAR_BOOK_POCKET);
+    redreed_reads("read", reads);
+    end();
 }
 
 char *gear_pronounce(gear_book book, const char *text) { return gear_pronounce_map(book, text, NULL, NULL); }
