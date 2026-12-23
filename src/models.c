@@ -41,6 +41,12 @@ static const gear_model_file files[GEAR_MODEL_COUNT] = {
         3618488, "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22",
         "CMUdict, the Carnegie Mellon pronouncing dictionary, for suggesting how a word is said (BSD 2-clause)",
     },
+    [GEAR_MODEL_READ] = {
+        "distilroberta-base-Q4_0.gguf",
+        "https://huggingface.co/wakamex/redreed-distilroberta-gguf/resolve/4e1be1aaefce545da853d3992a06e30f9bf87a8e/distilroberta-base-Q4_0.gguf",
+        48184000, "7d2ab32988c88555c3a7ac42cd94858041cccc86e25fa7272821aa84ac351e2c",
+        "DistilRoBERTa in 4 bits, for redreed to tell \"read\" said \"red\" from \"reed\" (Apache 2.0)",
+    },
 };
 
 const gear_model_file *gear_model_info(gear_model m) { return &files[m]; }
