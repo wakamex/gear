@@ -1856,12 +1856,20 @@ static bool preview;
 // dimmed. Returns its height; draws nothing when `draw` is false.
 static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool live, bool draw) {
     float head = small * 1.7f, pad = 8, w = at.w - pad - 4;
-    gp_rich_order(e->place);
     const char *text = e->text;
+    // Who it is from, as its header and a copy of several messages name them: in "all", the user's own
+    // with which conversation it went to. (What is being said now has no time yet.)
+    bool notice = e->quiet && !(e->actions && *e->actions), everything = !preview && is_all(a->open);
+    const char *when = e->at[0] ? e->at : "now";
+    char label[200], heading[220];
+    if (everything && e->mine) SDL_snprintf(label, sizeof label, "you \u2192 %s", e->who);
+    else SDL_snprintf(label, sizeof label, "%s", notice ? "Panetone" : e->mine ? "you" : *e->speaker ? e->speaker : e->who);
+    SDL_snprintf(heading, sizeof heading, "%s, %s", label, when);
+    gp_rich_order(e->place, heading);
     // Panetone's receipt or notice: dim, without a mark, a header or a speaker, folded to its first
     // line ("…" when there is more), which a tap unfolds and folds again. One with answers to press, as
     // Panetone's notice that an agent still waits for an answer, is drawn as a message, its buttons under it.
-    if (e->quiet && !(e->actions && *e->actions)) {
+    if (notice) {
         float time_w = gs_ui_text_width(ui, e->at, small) + 8, line = gs_ui_text_height(ui, "0", px, 1e6f) + 4;
         size_t first = strcspn(text, "\n");
         const char *rest = text + first;
@@ -1903,21 +1911,16 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
         gs_ui_circle(ui, x + mark / 2, at.y + 2 + mark / 2, mark / 2, RAISED);
         gs_ui_text(ui, (gs_rect){ x, at.y + 2, mark, mark }, "you", small * 0.6f, DIM, 0);
     }
-    char label[200];
-    // (in "all", the user's own to which conversation, and a tap on the name opens that conversation)
-    bool everything = !preview && is_all(a->open);
-    if (everything && e->mine) SDL_snprintf(label, sizeof label, "you \u2192 %s", e->who);
-    else SDL_snprintf(label, sizeof label, "%s", e->mine ? "you" : *e->speaker ? e->speaker : e->who);
     gs_rect line = { x + mark + 6, at.y, w - mark - 6, head };
     float label_w = gs_ui_text(ui, line, label, small, e->mine ? DIM : ACCENT, -1);
-    if (everything && e->who[0]) {
+    if (everything && e->who[0]) {  // (a tap on the name opens that conversation)
         gs_rect name = { line.x - mark - 6, line.y, label_w + mark + 6, line.h };
         if (gs_ui_hovered(ui, name)) gs_ui_fill(ui, (gs_rect){ line.x, line.y + line.h - 3, label_w, 1 }, ACCENT);
         if (gs_ui_clicked(ui, name)) open_conversation(a, e->who), gs_ui_focus(ui, "compose");
     }
-    // (what is being said now has no time yet, nor a speaker)
+    // (what is being said now has no speaker to press yet)
     bool said_now = !e->at[0];
-    float time_w = gs_ui_text(ui, line, said_now ? "now" : e->at, small, DIM, 1);
+    float time_w = gs_ui_text(ui, line, when, small, DIM, 1);
     // To the left of the time, a speaker: three bars to speak the message, a square to stop it.
     if (!said_now) {
         float s = small * 1.05f, ix = line.x + line.w - time_w - 10 - s, iy = at.y + (head - s) / 2;

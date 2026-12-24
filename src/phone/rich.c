@@ -407,10 +407,11 @@ static layout *lay_out(gs_ui *ui, const char *text, float width, const gp_rich_s
 // between frames with the text chosen in each and its place on the page; the group spans every
 // message, so a selection can run from one into the next, past those no longer drawn. A paragraph
 // never pressed or selected keeps no place here.
-typedef struct { char id[40]; int from, to; Uint64 frame, place; char *chosen; } picked;
+typedef struct { char id[40]; int from, to; Uint64 frame, place; char *chosen, *heading; } picked;
 static picked *picks;
 static int pick_count, pick_cap;
 static Uint64 frame, message_place;
+static char message_heading[200];
 static char *selection;  // what is selected, in order down the page, or NULL
 static bool began;       // a new selection began in the messages this frame
 
@@ -428,9 +429,12 @@ static picked *new_pick(const char *id) {
     return p;
 }
 
-static void drop_pick(int i) { SDL_free(picks[i].chosen), picks[i] = picks[--pick_count]; }
+static void drop_pick(int i) { SDL_free(picks[i].chosen), SDL_free(picks[i].heading), picks[i] = picks[--pick_count]; }
 
-void gp_rich_order(Uint64 place) { message_place = place; }
+void gp_rich_order(Uint64 place, const char *heading) {
+    message_place = place;
+    SDL_utf8strlcpy(message_heading, heading, sizeof message_heading);
+}
 
 void gp_rich_begin(gs_ui *ui) {
     frame++;
@@ -449,18 +453,32 @@ void gp_rich_end(gs_ui *ui) {
     if (began)
         for (int i = pick_count - 1; i >= 0; i--)
             if (picks[i].frame != frame) drop_pick(i);
-    // What is selected, each paragraph's on a line of its own, in order down the page.
+    // What is selected, each paragraph's on a line of its own, in order down the page; when it is of
+    // several messages, each one's part under its heading, a blank line between them.
     SDL_qsort(picks, (size_t)pick_count, sizeof *picks, by_place);
     size_t n = 0;
-    for (int i = 0; i < pick_count; i++) n += picks[i].chosen ? SDL_strlen(picks[i].chosen) + 1 : 0;
+    const picked *first = NULL;
+    bool several = false;
+    for (int i = 0; i < pick_count; i++) {
+        const picked *p = &picks[i];
+        if (!p->chosen) continue;
+        n += SDL_strlen(p->chosen) + SDL_strlen(p->heading) + 4;
+        if (!first) first = p;
+        several |= p->place >> 20 != first->place >> 20;
+    }
     SDL_free(selection), selection = NULL;
     if (!n) return;
     selection = SDL_malloc(n), *selection = 0;
-    for (int i = 0; i < pick_count; i++)
-        if (picks[i].chosen) {
-            if (*selection) SDL_strlcat(selection, "\n", n);
-            SDL_strlcat(selection, picks[i].chosen, n);
-        }
+    const picked *before = NULL;
+    for (int i = 0; i < pick_count; i++) {
+        const picked *p = &picks[i];
+        if (!p->chosen) continue;
+        if (before) SDL_strlcat(selection, "\n", n);
+        if (several && (!before || p->place >> 20 != before->place >> 20))
+            SDL_strlcat(selection, before ? "\n" : "", n), SDL_strlcat(selection, p->heading, n), SDL_strlcat(selection, "\n", n);
+        SDL_strlcat(selection, p->chosen, n);
+        before = p;
+    }
 }
 
 const char *gp_rich_selection(void) { return selection; }
@@ -476,6 +494,7 @@ void gp_rich_unselect(void) {
 static void keep_selected(picked *p, const char *text, int from, int to, int piece) {
     p->from = from, p->to = to, p->frame = frame, p->place = message_place << 20 | (Uint64)piece;
     int lo = SDL_min(from, to), hi = SDL_max(from, to);
+    SDL_free(p->heading), p->heading = SDL_strdup(message_heading);
     SDL_free(p->chosen), p->chosen = lo < hi ? SDL_strndup(text + lo, (size_t)(hi - lo)) : NULL;
 }
 
