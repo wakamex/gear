@@ -1979,6 +1979,11 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
     return h;
 }
 
+// A message's height at a width, kept with it.
+static void lay_out(gs_ui *ui, app *a, entry *e, float w) {
+    e->laid_h = message_block(ui, a, (gs_rect){ 0, 0, w, 0 }, e, false, false), e->laid_w = w, e->laid_unfolded = e->unfolded;
+}
+
 // The conversation: a page a finger scrolls back through, the newest at the end; a new message scrolls
 // to its start, and what is being said now (always-on's words as they come) is shown last.
 static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
@@ -2002,7 +2007,31 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     last_h[preview] = r.h;
     bool at_end = scroll + r.h >= newest_at[preview];
     if (!preview) chat_at_end = at_end;
+    // (the page made narrower or wider, or its text another size, which changes the height of all that
+    // is above: what was at its top stays there, by how far down its message it was, and a page at its
+    // very end stays at its end)
+    static float last_w[2], last_px[2];
+    bool rewrapped = *last_count >= 0 && (SDL_fabsf(r.w - last_w[preview]) > 0.5f || px != last_px[preview]);
+    last_w[preview] = r.w, last_px[preview] = px;
+    if (rewrapped) {
+        bool very_end = scroll + r.h >= heights[preview] - 2;
+        float was = 0, now = 0, top = scroll;
+        for (int i = 0; i < a->count; i++) {
+            entry *e = &a->history[i];
+            if (!shows(a, key, e->who)) continue;
+            float before = e->laid_h + 8;
+            lay_out(ui, a, e, r.w);
+            if (scroll >= was && scroll < was + before) top = now + (scroll - was) / before * (e->laid_h + 8);
+            was += before, now += e->laid_h + 8;
+        }
+        scroll = very_end ? SDL_max(0, now - r.h) : top;
+        gs_ui_page_scroll_to(ui, id, scroll, false);
+    }
     gs_rect page = gs_ui_page_begin(ui, r, id);
+    // (gesso knows the page's new height only once it is drawn, and until then scrolls no further than
+    // the old one let it: what is missing is made up here, and scrolled to at the end)
+    float short_of = rewrapped ? page.y - (r.y - SDL_floorf(scroll)) : 0;
+    page.y -= short_of;
     if (!preview) gp_rich_begin(ui);
     float y = page.y, newest = page.y;
     // Laid out and drawn only near the screen, a screen's height either way, and the message being
@@ -2013,8 +2042,7 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
         if (!shows(a, key, e->who)) continue;
         bool speaking = !preview && a->saying == e->text && a->mood == SPEAKING;
         newest = y;
-        if (e->laid_w != page.w || e->laid_unfolded != e->unfolded)
-            e->laid_h = message_block(ui, a, (gs_rect){ page.x, y, page.w, 0 }, e, speaking, false), e->laid_w = page.w, e->laid_unfolded = e->unfolded;
+        if (e->laid_w != page.w || e->laid_unfolded != e->unfolded) lay_out(ui, a, e, page.w);
         float h = e->laid_h;
         if (speaking || (y + h >= near_top && y <= near_end)) h = message_block(ui, a, (gs_rect){ page.x, y, page.w, 0 }, e, speaking, true), e->laid_h = h;
         y += h + 8;
@@ -2028,7 +2056,8 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     }
     if (!preview) gp_rich_end(ui);
     if (!shown && (preview || !(a->said && *a->said))) gs_ui_text(ui, (gs_rect){ page.x, y, page.w, px * 2 }, "what you say and the replies show here", small, DIM, -1);
-    gs_ui_page_end(ui, y);
+    gs_ui_page_end(ui, y + short_of);
+    if (short_of) gs_ui_page_scroll_to(ui, id, gs_ui_page_scroll(ui, id) + short_of, false);
     heights[preview] = y - page.y, newest_at[preview] = newest - page.y;
     // (to the newest message's start when one came, unless the page is being read further back, and to
     // the end on opening)
