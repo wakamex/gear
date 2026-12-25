@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include "gs_mix.h"
 #include "gs_voice.h"
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 #include "agent.h"
 #include "hear.h"
 #include "listen.h"
@@ -579,6 +582,29 @@ static void test_pronounce(const char *tmp) {
     SDL_unsetenv_unsafe("XDG_DATA_HOME");
 }
 
+// An agent found by its own name comes without its tab's title, which is looked for only when no agent
+// has the name: left empty, never whatever its memory held (which then named its conversation).
+static void test_agent_tab_empty(const char *tmp) {
+#ifndef _WIN32
+    char script[1200];
+    SDL_snprintf(script, sizeof script, "%swakterm-stand-in", tmp);
+    static const char text[] = "#!/bin/sh\necho '{\"agents\":[{\"name\":\"trading3\",\"alive\":true,\"pane_id\":112}]}'\n";
+    CHECK(SDL_SaveFile(script, text, sizeof text - 1) && !chmod(script, 0700));
+    SDL_setenv_unsafe("GEAR_WAKTERM", script, 1);
+    enum { MAX = 64 };
+    gear_agent *all = SDL_malloc(MAX * sizeof *all);
+    SDL_memset(all, 'S', MAX * sizeof *all);
+    char error[256] = "";
+    CHECK(gear_agents_list(all, MAX, error, sizeof error) >= 1);
+    CHECK(!SDL_strcmp(all[0].name, "trading3") && all[0].pane == 112 && !all[0].tab[0]);
+    SDL_free(all);
+    SDL_unsetenv_unsafe("GEAR_WAKTERM");
+    SDL_RemovePath(script);
+#else
+    (void)tmp;
+#endif
+}
+
 int main(int argc, char **argv) {
     const char *data = argc > 1 ? argv[1] : "tests";
     SDL_Init(SDL_INIT_AUDIO);
@@ -591,6 +617,7 @@ int main(int argc, char **argv) {
     test_wav(tmp);
     test_transcript(tmp);
     test_agent_refused();
+    test_agent_tab_empty(tmp);
     const char *agent = SDL_getenv("GEAR_AGENT");
     if (agent && *agent) test_agent_round_trip(agent);
     else printf("agent round trip skipped: GEAR_AGENT is not set\n");

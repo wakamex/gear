@@ -206,6 +206,7 @@ int gear_agents_list(gear_agent *out, int max, char *error, size_t error_size) {
     for (gs_jv a = gs_json_first(gs_json_get(gs_json_root(doc), "agents")); a && n < max; a = gs_json_next(a)) {
         if (!gs_json_bool(gs_json_get(a, "alive"), false)) continue;
         gear_agent *g = &out[n++];
+        SDL_zerop(g);  // (its tab empty until gear_agent_tabs fills it)
         copy(g->name, sizeof g->name, gs_json_get(a, "name"));
         copy(g->id, sizeof g->id, gs_json_get(a, "agent_id"));
         copy(g->incarnation, sizeof g->incarnation, gs_json_get(a, "incarnation_id"));
