@@ -258,6 +258,30 @@ static entry *kept_message(app *a, const char *who, const char *text, bool mine)
     return NULL;
 }
 
+// Lines for the history file and the newest message's number, written together once the frames that have
+// come are taken (save_come): on connecting after hours away the computer gives up to 1,000 messages at
+// once, and opening both files for each held up the window.
+static SDL_IOStream *history_lines;
+static char newest_seen[32];
+
+static void add_history_line(const char *line) {
+    if (!history_lines) history_lines = SDL_IOFromDynamicMem();
+    if (history_lines && line) SDL_WriteIO(history_lines, line, SDL_strlen(line)), SDL_WriteIO(history_lines, "\n", 1);
+}
+
+// (the messages before the number, so one lost between the two is given again rather than missed)
+static void save_come(app *a) {
+    char path[1100];
+    if (history_lines) {
+        settings_path(a, path, sizeof path, "history.jsonl");
+        void *lines = SDL_GetPointerProperty(SDL_GetIOProperties(history_lines), SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, NULL);
+        SDL_IOStream *io = lines ? SDL_IOFromFile(path, "ab") : NULL;
+        if (io) SDL_WriteIO(io, lines, (size_t)SDL_TellIO(history_lines)), SDL_CloseIO(io);
+        SDL_CloseIO(history_lines), history_lines = NULL;
+    }
+    if (*newest_seen) settings_path(a, path, sizeof path, "seen.txt"), SDL_SaveFile(path, newest_seen, SDL_strlen(newest_seen)), *newest_seen = 0;
+}
+
 // A kept message's answers and the one pressed, written again to the history file as an update to it.
 static void save_answers(app *a, const entry *e) {
     gs_jval *o = gs_jval_object(), *list = gs_jval_array();
@@ -287,11 +311,9 @@ static void save_answers(app *a, const entry *e) {
         }
         gs_jval_set(o, "files", files);
     }
-    char *line = gs_jval_write(o, false), path[1100];
+    char *line = gs_jval_write(o, false);
     gs_jval_free(o);
-    settings_path(a, path, sizeof path, "history.jsonl");
-    SDL_IOStream *io = line ? SDL_IOFromFile(path, "ab") : NULL;
-    if (io) SDL_WriteIO(io, line, SDL_strlen(line)), SDL_WriteIO(io, "\n", 1), SDL_CloseIO(io);
+    add_history_line(line);
     SDL_free(line);
 }
 
@@ -555,11 +577,9 @@ static void add_message_at(app *a, const char *text, const char *who, const char
     if (*speaker) gs_jval_set(o, "speaker", gs_jval_str(speaker));
     if (*harness) gs_jval_set(o, "harness", gs_jval_str(harness));
     gs_jval_set(o, "text", gs_jval_str(text));
-    char *line = gs_jval_write(o, false), path[1100];
+    char *line = gs_jval_write(o, false);
     gs_jval_free(o);
-    settings_path(a, path, sizeof path, "history.jsonl");
-    SDL_IOStream *io = line ? SDL_IOFromFile(path, "ab") : NULL;
-    if (io) SDL_WriteIO(io, line, SDL_strlen(line)), SDL_WriteIO(io, "\n", 1), SDL_CloseIO(io);
+    add_history_line(line);
     SDL_free(line);
 }
 
@@ -1097,9 +1117,7 @@ static void take_frame(app *a, char type, char *data, uint32_t len) {
         long long seq = SDL_strtoll(data, NULL, 10);
         if (seq > a->seen) {
             a->seen = seq;
-            char path[1100];
-            settings_path(a, path, sizeof path, "seen.txt");
-            SDL_SaveFile(path, data, len);
+            SDL_strlcpy(newest_seen, data, sizeof newest_seen);
         }
         break;
     }
@@ -1268,6 +1286,7 @@ static void take_frames(app *a) {
         take_frame(a, type, data, len);
         SDL_free(data);
     }
+    save_come(a);
     // With no "done" ('D') for 2 s after the last speech, the resampler gives up what it held back, which
     // would otherwise count as speech still to play.
     if (!a->reply_done && a->audio_at && SDL_GetTicks() - a->audio_at > 2000 && SDL_GetAudioStreamQueued(a->conv) > 0) SDL_FlushAudioStream(a->conv);
@@ -3563,6 +3582,7 @@ int main(int argc, char **argv) {
         if (gs_update_due(update, busy, input_at)) restart = true, running = false;
     }
     stop_holding(&a);
+    save_come(&a);  // (an answer pressed in the last frame)
     gp_link_close(a.link);
     gs_mix_close();
     gs_images_free(pictures), pictures = NULL;
