@@ -2813,12 +2813,13 @@ static void setup_screen(gs_ui *ui, app *a, gs_rect area) {
     gs_ui_fill(ui, area, BACKGROUND);
     gs_rect r = gs_inset(area, 16);
     gs_rect head = gs_cut_top(&r, px * 2);
+    static bool choosing;  // the characters to choose one from for all are shown
     // Back to the character, once there is a computer to talk to.
     if (a->host[0] && a->user[0]) {
         gs_rect back = gs_cut_right(&head, gs_ui_text_width(ui, "back", px) + 16);
         gs_ui_text(ui, back, "back", px, gs_ui_hovered(ui, back) ? ACCENT : TEXT, 1);
         if (gs_ui_clicked(ui, back) || (!a->teaching && (gs_ui_key(ui, SDLK_AC_BACK, 0) || gs_ui_key(ui, SDLK_ESCAPE, 0)))) {
-            a->setup = false;
+            a->setup = choosing = false;
             if (!a->link) save_settings(a), connect_link(a);
         }
     }
@@ -2837,14 +2838,19 @@ static void setup_screen(gs_ui *ui, app *a, gs_rect area) {
     gs_cut_right(&two, 8);
     gs_ui_field(ui, two, "user", a->user, sizeof a->user, "user");
     gs_ui_field(ui, port, "port", a->port, sizeof a->port, "22");
-    // The character: "each agent" first (every conversation its own), then one for all of them, seven to a
-    // row, a tap choosing one.
+    // The character: a line saying which, whose tap shows the choices and hides them again: "each" first
+    // (every conversation its own), then one for all of them, seven to a row. A tap chooses one and hides
+    // them, so that one is not chosen by scrolling past.
     gs_cut_top(&r, 14);
-    gs_ui_text(ui, gs_cut_top(&r, small * 1.6f), "character", small, DIM, -1);
+    char character_label[80];
+    if (each_agent(a)) SDL_strlcpy(character_label, "character: each conversation its own", sizeof character_label);
+    else SDL_snprintf(character_label, sizeof character_label, "character: %s for all", avatars[avatar_index(a->avatar)]);
+    bool toggled = gs_ui_button(ui, gs_cut_top(&r, row), character_label);
     enum { PER_ROW = 7 };
     float cell = SDL_min(r.w / PER_ROW, 96);
-    gs_rect choices = gs_cut_top(&r, cell * ((AVATARS + 1 + PER_ROW - 1) / PER_ROW));
-    for (int i = -1; i < AVATARS; i++) {
+    gs_rect choices = { 0 };
+    if (choosing) gs_cut_top(&r, 6), choices = gs_cut_top(&r, cell * ((AVATARS + 1 + PER_ROW - 1) / PER_ROW));
+    for (int i = -1; choosing && i < AVATARS; i++) {
         int k = i + 1;
         gs_rect c = { choices.x + (float)(k % PER_ROW) * cell, choices.y + (float)(k / PER_ROW) * cell, cell, cell };
         const char *name = i < 0 ? "each" : avatars[i];
@@ -2857,10 +2863,11 @@ static void setup_screen(gs_ui *ui, app *a, gs_rect area) {
                 if (frame_of(q * 3, REST)) gs_ui_texture(ui, (gs_rect){ in.x + (q % 2) * in.w / 2, in.y + (q / 2) * in.h / 2, in.w / 2, in.h / 2 }, frame_of(q * 3, REST), NULL);
         } else if (frame_of(i, REST)) gs_ui_texture(ui, gs_inset(c, 8), frame_of(i, REST), NULL);
         else gs_ui_text(ui, c, avatars[i], small, TEXT, 0);
-        if (gs_ui_clicked(ui, c)) SDL_strlcpy(a->avatar, name, sizeof a->avatar), save_settings(a);
+        if (gs_ui_clicked(ui, c)) SDL_strlcpy(a->avatar, name, sizeof a->avatar), save_settings(a), toggled = true;
     }
+    if (toggled) choosing = !choosing, gs_ui_wake(ui, 0);
     // Which new messages are read aloud, a tap going on to the next choice.
-    gs_cut_top(&r, 14);
+    gs_cut_top(&r, 8);
     char read_label[80];
     SDL_snprintf(read_label, sizeof read_label, "read aloud: %s", read_names[a->read]);
     if (gs_ui_button(ui, gs_cut_top(&r, row), read_label)) a->read = (a->read + 1) % 3, save_settings(a);
