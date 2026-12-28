@@ -8,6 +8,8 @@
 #include <sys/stat.h>
 #endif
 #include "agent.h"
+#include "cast.h"
+#include "characters.h"
 #include "hear.h"
 #include "listen.h"
 #include "models.h"
@@ -605,10 +607,60 @@ static void test_agent_tab_empty(const char *tmp) {
 #endif
 }
 
+// The hub's characters: no two conversations in use share one while there are characters to spare, one quiet
+// for two weeks gives its up to a new one and gets a free one when used again, and all of it is kept.
+static int cast_shared(const gear_cast *cast, long long now) {
+    int n = 0;
+    for (int i = 0; i < cast->count; i++)
+        for (int k = 0; k < i; k++)
+            n += cast->of[i].character == cast->of[k].character && now - cast->of[i].used < 14 * 86400 && now - cast->of[k].used < 14 * 86400;
+    return n;
+}
+
+static void test_cast(void) {
+    const long long day = 86400, start = 1798000000;
+    gear_cast *cast = SDL_calloc(1, sizeof *cast), *again = SDL_calloc(1, sizeof *again);
+    char who[32];
+    for (int i = 0; i < GEAR_CHARACTERS; i++) { SDL_snprintf(who, sizeof who, "old %d", i); CHECK(gear_cast_use(cast, who, start)); }
+    CHECK(cast->count == GEAR_CHARACTERS && !cast_shared(cast, start));
+    int kept = cast->of[7].character;
+    CHECK(!gear_cast_use(cast, "old 7", start + 10 * day) && cast->of[7].character == kept);
+    // (15 days on, all but that one's are given up: as many new ones, no two alike, and its own is still its own)
+    long long later = start + 15 * day;
+    for (int i = 0; i < GEAR_CHARACTERS - 1; i++) { SDL_snprintf(who, sizeof who, "new %d", i); CHECK(gear_cast_use(cast, who, later)); }
+    CHECK(!cast_shared(cast, later) && cast->of[7].character == kept);
+    // (one more shares with the one quiet longest)
+    CHECK(gear_cast_use(cast, "one more", later) && cast_shared(cast, later) == 1 && cast->of[gear_cast_find(cast, "one more")].character == kept);
+    // (when they are quiet too, a new one takes a character of theirs, and its holder, used again, gets another)
+    long long last = later + 20 * day;
+    CHECK(gear_cast_use(cast, "newest", last));
+    int newest = cast->of[gear_cast_find(cast, "newest")].character, holder = 0;
+    while (cast->of[holder].character != newest) holder++;
+    CHECK(gear_cast_use(cast, cast->of[holder].who, last) && !cast_shared(cast, last) && cast->of[holder].character != newest);
+    // (kept as text, times too)
+    char *text = gear_cast_text(cast);
+    gear_cast_load(again, text, SDL_strlen(text), last);
+    bool same = again->count == cast->count;
+    for (int i = 0; same && i < cast->count; i++) same = !SDL_strcmp(again->of[i].who, cast->of[i].who) && again->of[i].character == cast->of[i].character && again->of[i].used == cast->of[i].used;
+    CHECK(same);
+    SDL_free(text);
+    // (of two in use that share one, the one quiet longer is moved; one long quiet is left; one without a time counts as used now)
+    static const char two[] = "[{\"who\":\"a\",\"character\":\"robot\",\"used\":1798000000},{\"who\":\"b\",\"character\":\"robot\",\"used\":1798000100},"
+                              "{\"who\":\"c\",\"character\":\"fox\"},{\"who\":\"d\",\"character\":\"robot\",\"used\":5}]";
+    gear_cast_load(again, two, sizeof two - 1, start + day);
+    CHECK(again->count == 4 && !cast_shared(again, start + day) && !SDL_strcmp(gear_characters[again->of[1].character], "robot"));
+    CHECK(!SDL_strcmp(gear_characters[again->of[3].character], "robot") && again->of[2].used == start + day);
+    // (full: the one quiet longest leaves)
+    for (int i = 0; i < GEAR_CAST + 5; i++) SDL_snprintf(who, sizeof who, "many %d", i), gear_cast_use(again, who, last + i);
+    CHECK(again->count == GEAR_CAST && gear_cast_find(again, "a") < 0 && gear_cast_find(again, "many 4") < 0 && gear_cast_find(again, "many 5") == 0);
+    SDL_free(cast), SDL_free(again);
+}
+
 int main(int argc, char **argv) {
     const char *data = argc > 1 ? argv[1] : "tests";
     SDL_Init(SDL_INIT_AUDIO);
     char *tmp = SDL_GetPrefPath("wakamex", "gear-tests");
+    test_cast();
     test_listen();
     test_speakable();
     test_speakable_map();
