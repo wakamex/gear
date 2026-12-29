@@ -992,7 +992,7 @@ static float message_pictures(gs_ui *ui, app *a, const entry *e, float x, float 
 // A picture saved where the system's save dialog says (a file, or on Android a document), from a copy
 // of its bytes taken when the dialog opened; how it went shows in the picture's view.
 typedef struct { void *bytes; size_t len; } picture_copy;
-static SDL_AtomicInt picture_saved;  // 0 nothing yet, 1 saved, 2 not saved, 3 not opened
+static SDL_AtomicInt picture_saved;  // 0 nothing yet, 1 saved, 2 not saved, 3 not opened, 4 copied, 5 not copied
 
 static void save_picture(void *user, const char *const *files, int filter) {
     (void)filter;
@@ -2242,9 +2242,15 @@ static void table_screen(gs_ui *ui, app *a, gs_rect area) {
         gs_ui_text(ui, open, "open", px, gs_ui_hovered(ui, open) ? ACCENT : TEXT, 1);
         if (gs_ui_clicked(ui, open) && pictures && (bytes = gs_images_file(pictures, a->viewing, &len)))
             open_copy(a, a->viewing, a->viewing_name, bytes, len), SDL_free(bytes);
+        // (to paste into another program; Android's clipboard takes only text from SDL)
+        gs_cut_right(&head, 8);
+        gs_rect copy = gs_cut_right(&head, gs_ui_text_width(ui, "copy", px) + 16);
+        gs_ui_text(ui, copy, "copy", px, gs_ui_hovered(ui, copy) ? ACCENT : TEXT, 1);
+        if ((gs_ui_clicked(ui, copy) || gs_ui_key(ui, SDLK_C, SDL_KMOD_CTRL)) && pictures)
+            SDL_SetAtomicInt(&picture_saved, gs_images_copy(pictures, a->viewing) ? 4 : 5);
 #endif
         int saved = SDL_GetAtomicInt(&picture_saved);
-        gs_ui_text(ui, head, saved == 1 ? "saved" : saved == 2 ? "could not save it" : saved == 3 ? "could not open it" : "pinch or scroll to zoom", small, saved >= 2 ? OVER : DIM, -1);
+        gs_ui_text(ui, head, saved == 1 ? "saved" : saved == 2 ? "could not save it" : saved == 3 ? "could not open it" : saved == 4 ? "copied" : saved == 5 ? "could not copy it" : "pinch or scroll to zoom", small, saved >= 2 && saved != 4 ? OVER : DIM, -1);
         gs_cut_top(&r, 6);
         int w, h;
         SDL_Texture *t = pictures ? gs_images_full(pictures, a->viewing, &w, &h) : NULL;
