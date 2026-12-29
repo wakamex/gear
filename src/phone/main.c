@@ -50,13 +50,15 @@ static const char *const read_names[] = { "replies to me", "this conversation", 
 // sent and what each agent replied, with when, newest last. A conversation is one agent's, named by
 // the title of its tab (`who`), as Telegram has one topic for each.
 // quiet: Panetone's own receipt or notice, shown folded to its first line; unfolded: opened by a tap
+// run_open, run_h: for the first of several delivery receipts in a row, shown as one line: whether a
+// tap has opened that line, and the line's height when last laid out
 // laid_w, laid_h, laid_unfolded: its height when last laid out at that width and folding, kept so
 // that a long conversation lays out only what is near the screen
 // actions: a question's answers, pressed as its Telegram buttons are, "ID\tLABEL\n" each, or NULL;
 // chose: the one pressed, from 1, or 0 for none yet
 // speaker, harness: in a room, the member that posted it and its agent's harness ("claude"), or ""
 // files: its pictures, "PATH\tNAME\n" each with PATH where the computer keeps it (asked for with 'I'), or NULL
-typedef struct { char *text, *actions, *files; char who[128]; char at[8]; bool mine, quiet, unfolded, laid_unfolded; float laid_w, laid_h; int chose; char speaker[128], harness[32]; Uint64 place; } entry;
+typedef struct { char *text, *actions, *files; char who[128]; char at[8]; bool mine, quiet, unfolded, laid_unfolded, run_open; float laid_w, laid_h, run_h; int chose; char speaker[128], harness[32]; Uint64 place; } entry;
 enum { HISTORY = 2000, CONVERSATIONS = 64 };
 typedef struct { char who[128]; int n; } unread;  // the replies in a conversation not yet seen
 #include "../characters.h"
@@ -1903,7 +1905,11 @@ static float message_block(gs_ui *ui, app *a, gs_rect at, const entry *e, bool l
         gs_rect top = { at.x + pad, at.y, w - time_w, line };
         gs_ui_text(ui, top, head, px, DIM, -1);
         gs_ui_text(ui, (gs_rect){ at.x + pad + w - time_w, at.y, time_w, line }, e->at, small, DIM, 1);
-        if (!preview && *rest && gs_ui_clicked(ui, (gs_rect){ at.x, at.y, at.w, line })) ((entry *)e)->unfolded = !e->unfolded;
+        if (!preview && *rest && gs_ui_clicked(ui, (gs_rect){ at.x, at.y, at.w, line })) {
+            entry *own = (entry *)e;
+            own->unfolded = !e->unfolded;
+            if (own->unfolded) own->run_open = true;  // (one being read stays in sight when another receipt follows it)
+        }
         if (more) gp_rich(ui, (gs_rect){ at.x + pad, at.y + line + 2, w, 0 }, rest, &q, true);
         return h;
     }
@@ -2003,6 +2009,47 @@ static void lay_out(gs_ui *ui, app *a, entry *e, float w) {
     e->laid_h = message_block(ui, a, (gs_rect){ 0, 0, w, 0 }, e, false, false), e->laid_w = w, e->laid_unfolded = e->unfolded;
 }
 
+// Panetone's receipt that a message to an agent waits, is queued or was handed over. A failed delivery,
+// a message that cannot be taken yet and a service's notice are none, and always show.
+static bool receipt(const entry *e) {
+    static const char *const states[] = { "[pending] ", "[queued] ", "[submitted] " };
+    if (!e->quiet || (e->actions && *e->actions)) return false;
+    for (int i = 0; i < 3; i++)
+        if (!SDL_strncmp(e->text, states[i], SDL_strlen(states[i]))) return true;
+    return false;
+}
+
+// Receipts in a row in the conversation `key`, of which there can be dozens between two messages while
+// other agents write to a busy one, are shown as one line, which a tap opens and closes.
+typedef struct { int left, count, last; bool open; } receipt_run;  // left: how many are still to come
+
+// The next message shown, history[i], taken: true when it is the first of two receipts or more, whose
+// line goes above it. While a run has `count` and is not `open`, its messages are not shown.
+static bool run_begins(app *a, const char *key, int i, receipt_run *run) {
+    if (run->left) { run->left--; return false; }
+    *run = (receipt_run){ .last = i };
+    for (int k = i; k < a->count; k++) {
+        if (!shows(a, key, a->history[k].who)) continue;
+        if (!receipt(&a->history[k])) break;
+        run->count++, run->last = k;
+    }
+    if (run->count < 2) { run->count = 0; return false; }
+    run->left = run->count - 1, run->open = a->history[i].run_open;
+    return true;
+}
+
+static float run_line_height(gs_ui *ui) { return gs_ui_text_height(ui, "0", px, 1e6f) + 10; }
+
+static void run_line(gs_ui *ui, app *a, gs_rect at, entry *first, const receipt_run *run) {
+    float h = run_line_height(ui), time_w = gs_ui_text_width(ui, "00:00", small) + 8;
+    char text[64];
+    SDL_snprintf(text, sizeof text, "%d delivery notices%s", run->count, run->open ? "" : " …");
+    gs_ui_fill(ui, (gs_rect){ at.x, at.y, 2, h - 4 }, BORDER);
+    gs_ui_text(ui, (gs_rect){ at.x + 8, at.y, at.w - 12 - time_w, h - 6 }, text, px, DIM, -1);
+    gs_ui_text(ui, (gs_rect){ at.x + at.w - 4 - time_w, at.y, time_w, h - 6 }, a->history[run->last].at, small, DIM, 1);
+    if (!preview && gs_ui_clicked(ui, (gs_rect){ at.x, at.y, at.w, h - 6 })) first->run_open = !first->run_open;
+}
+
 // The conversation: a page a finger scrolls back through, the newest at the end; a new message scrolls
 // to its start, and what is being said now (always-on's words as they come) is shown last.
 static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
@@ -2035,9 +2082,17 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     if (rewrapped) {
         bool very_end = scroll + r.h >= heights[preview] - 2;
         float was = 0, now = 0, top = scroll;
+        receipt_run run = { 0 };
         for (int i = 0; i < a->count; i++) {
             entry *e = &a->history[i];
             if (!shows(a, key, e->who)) continue;
+            if (run_begins(a, key, i, &run)) {
+                float before = e->run_h + 8;
+                e->run_h = run_line_height(ui);
+                if (scroll >= was && scroll < was + before) top = now + (scroll - was) / before * (e->run_h + 8);
+                was += before, now += e->run_h + 8;
+            }
+            if (run.count && !run.open) continue;
             float before = e->laid_h + 8;
             lay_out(ui, a, e, r.w);
             if (scroll >= was && scroll < was + before) top = now + (scroll - was) / before * (e->laid_h + 8);
@@ -2056,9 +2111,16 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     // Laid out and drawn only near the screen, a screen's height either way, and the message being
     // heard wherever it is (its sentence's place is followed); the rest only take their kept height.
     float near_top = page.y + scroll - r.h, near_end = page.y + scroll + 2 * r.h;
+    receipt_run run = { 0 };
     for (int i = 0; i < a->count; i++) {
         entry *e = &a->history[i];
         if (!shows(a, key, e->who)) continue;
+        if (run_begins(a, key, i, &run)) {
+            newest = y, e->run_h = run_line_height(ui);
+            if (y + e->run_h >= near_top && y <= near_end) run_line(ui, a, (gs_rect){ page.x, y, page.w, 0 }, e, &run);
+            y += e->run_h + 8;
+        }
+        if (run.count && !run.open) continue;
         bool speaking = !preview && a->saying == e->text && a->mood == SPEAKING;
         newest = y;
         if (e->laid_w != page.w || e->laid_unfolded != e->unfolded) lay_out(ui, a, e, page.w);
@@ -3176,6 +3238,15 @@ int main(int argc, char **argv) {
             remember(&a, "Should the probe also decode block bodies?", "re-opus", "18:40", false);
             a.history[a.count - 1].actions = SDL_strdup("p1\tYes\np2\tNo, admission only\n"), a.history[a.count - 1].chose = 2;
             SDL_strlcpy(a.open, "re-opus", sizeof a.open);
+        }
+        if (!SDL_strncmp(argv[3], "receipts", 8)) {  // (many receipts between messages, folded or, for "receiptsopen", not)
+            static const char *const said[][2] = { { "Now the notes.", "18:15" }, { "[pending] gmind -> coq4\nRequest ID: 1", "18:23" }, { "[pending] agent-job -> coq4\nRequest ID: 2", "18:25" },
+                                                   { "[queued] agent-job -> coq4\nRequest ID: 2", "18:25" }, { "[submitted] gmind -> coq4\nRequest ID: 1", "18:48" },
+                                                   { "[delivery-failed] gmind -> coq4\nRequest ID: 3", "19:01" }, { "[pending] gmind -> coq4\nRequest ID: 4", "19:22" },
+                                                   { "The run is done: the station is an empty shell.", "19:30" }, { "[pending] gmind -> coq4\nRequest ID: 5", "19:41" }, { "[submitted] gmind -> coq4\nRequest ID: 5", "19:41" } };
+            for (int i = 0; i < 10; i++) remember(&a, said[i][0], "coq4", said[i][1], false), a.history[a.count - 1].quiet = said[i][0][0] == '[';
+            a.history[a.count - 9].run_open = !SDL_strcmp(argv[3], "receiptsopen");
+            SDL_strlcpy(a.open, "coq4", sizeof a.open);
         }
         remember(&a, "What did the agents get done this morning?", "voice", "09:12", true);
         remember(&a, "[submitted] agent-job -> voice\nRequest ID: 2abb5edd-119b-52e0-b14e-4d9a7a9881c7\nprompt accepted by Wakterm", "voice", "09:12", false);
