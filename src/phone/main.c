@@ -1411,6 +1411,8 @@ static void close_mic(app *a);
 // HOLD_MS is it a hold, which stops a reply being spoken and sends what was recorded. A drag (scrolling)
 // or a press let go sooner drops the recording and changes nothing.
 enum { HOLD_MS = 250 };
+static bool touch_taken;     // Android took the touch from the app since the press, rather than the finger lifting
+static Uint64 talk_samples;  // sent of what the microphone heard since the press
 
 static void begin_press(app *a) {
     if (!a->link || gp_link_status(a->link, NULL, 0) != GP_OPEN) return;
@@ -1420,6 +1422,7 @@ static void begin_press(app *a) {
     SDL_ResumeAudioStreamDevice(a->mic);
     a->pressing = true;
     a->held_at = SDL_GetTicks();
+    touch_taken = false, talk_samples = 0;
 }
 
 static void drop_press(app *a) {
@@ -1445,6 +1448,7 @@ static void send_audio(app *a) {
         float rms = (float)SDL_sqrt(sum / (n ? n : 1)) / 32768.0f;
         a->level = SDL_max(a->level * 0.7f, SDL_min(rms * 8, 1));
         gp_link_send(a->link, 'A', buf, (uint32_t)got);
+        talk_samples += (Uint64)n;
     }
 }
 
@@ -1498,9 +1502,13 @@ static void tap_always(app *a) {
     else if (a->left >= 0) gp_link_send(a->link, 'N', NULL, 0), a->left = -1;
 }
 
-static void stop_holding(app *a) {
+static void stop_holding(app *a, const char *why) {
     if (!a->holding) return;
     send_audio(a);
+    // (to phone-debug.log, for finding why a message was cut off)
+    char line[120];
+    int len = SDL_snprintf(line, sizeof line, "talk: held %d ms, %d ms of sound, ended by %s", (int)(SDL_GetTicks() - a->held_at), (int)(talk_samples * 1000 / MIC_RATE), why);
+    gp_link_send(a->link, 'D', line, (uint32_t)SDL_min(len, (int)sizeof line - 1));
     if (!a->always) close_mic(a);
     a->holding = false;
     a->level = 0;
@@ -3551,7 +3559,7 @@ int main(int argc, char **argv) {
                 if (e.type == SDL_EVENT_DID_ENTER_BACKGROUND) {
                     char unused[300];
                     cpu_since(&behind_cpu, unused, sizeof unused);  // (counted from here)
-                    stop_holding(&a);
+                    stop_holding(&a, "the app going behind");
                     SDL_SetAtomicInt(&behind, 1);
                     a.to_read_count = 0;  // (what came while in front and was not read yet is not read later)
                     if (a.link) gp_link_set_background(a.link, true);
@@ -3601,6 +3609,7 @@ int main(int argc, char **argv) {
                     if (!a.viewing) swipe_move(&sw, &a, x, y, last_area);
                 }
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) down = finger.down = false, went_up = true, swipe_up(&sw, &a);
+                if (e.type == SDL_EVENT_FINGER_CANCELED) touch_taken = true;
                 if (e.type == SDL_EVENT_KEY_DOWN) finger.held = false;  // (Enter on the list opens again)
                 debug_event(&e);
                 // (the oldest key or typed text of the frame, for timing what typing waits for)
@@ -3651,7 +3660,7 @@ int main(int argc, char **argv) {
                             a.holding = false, a.level = 0;
                             if (!a.always) close_mic(&a);
                             gp_link_send(a.link, 'X', NULL, 0), stop_speaking(&a), a.mood = IDLE;
-                        } else stop_holding(&a);
+                        } else stop_holding(&a, "the key let go");
                     } else if (e.key.key == SDLK_ESCAPE && press && !a.viewing && (a.saying || a.mood == SPEAKING) && a.link)
                         gp_link_send(a.link, 'X', NULL, 0), stop_speaking(&a), a.mood = IDLE;
                 }
@@ -3748,7 +3757,7 @@ int main(int argc, char **argv) {
                     drop_press(&a);
                 }
                 else if (a.pressing && SDL_GetTicks() - a.held_at >= HOLD_MS) start_holding(&a);
-                if (!down && a.holding && !space_talking) stop_holding(&a);
+                if (!down && a.holding && !space_talking) stop_holding(&a, touch_taken ? "Android taking the touch" : "the finger lifting");
             }
             went_down = went_up = false;
         }
@@ -3779,7 +3788,7 @@ int main(int argc, char **argv) {
         bool busy = a.holding || a.pressing || a.mood != IDLE || a.saying || speech_left(&a) > 0 || a.typed[0];
         if (gs_update_due(update, busy, input_at)) restart = true, running = false;
     }
-    stop_holding(&a);
+    stop_holding(&a, "the app closing");
     save_come(&a);  // (an answer pressed in the last frame)
     gp_link_close(a.link);
     gs_mix_close();
