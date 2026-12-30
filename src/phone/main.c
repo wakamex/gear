@@ -1813,8 +1813,8 @@ static struct { float x, y; Uint64 at; bool down, moved, held; } finger;
 enum { LONG_PRESS_MS = 500 };
 
 // The conversations, narrowed by what is typed in the field above them and scrolled with a finger: each
-// with its unseen replies and its newest message. A tap opens one, Enter the first, and back or "close"
-// leaves the list.
+// with its unseen replies and its newest message. A tap opens one, Up and Down choose one for Enter to
+// open (the first, until then), and back or "close" leaves the list.
 static void picker(gs_ui *ui, app *a, gs_rect area) {
     static char typed[64];
     static int selected;
@@ -1830,6 +1830,7 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
     static char kept[MOST][128], kept_for[64];
     static int kept_n;
     static Uint64 drawn_at;  // (newly open when it was not drawn just before)
+    if (SDL_GetTicks() - drawn_at > 250 || SDL_strcmp(kept_for, typed)) selected = 0;
     if (SDL_GetTicks() - drawn_at > 250 || SDL_strcmp(kept_for, typed)) {
         for (int i = 0; i < n; i++) SDL_strlcpy(kept[i], shown[i].who, sizeof kept[i]);
         kept_n = n, SDL_strlcpy(kept_for, typed, sizeof kept_for);
@@ -1872,14 +1873,18 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
     else {
         float row_h = px * 1.4f + small * 1.4f + 16;
         selected = SDL_clamp(selected, 0, n - 1);
+        gs_ui_list_keys_from(ui, "pick");
         gs_ui_rows rows = gs_ui_list(ui, in, "conversations", n, row_h, &selected);
+        if (rows.activated && !finger.held) chosen = shown[selected].who;
+        bool keyboard = gs_ui_focused(ui, "pick") || gs_ui_focused(ui, "conversations");
         for (int k = rows.first; k < rows.end; k++) {
             const topic *c = &shown[k];
+            // (the one Enter opens, while there is a keyboard to press it on)
+            if (k == selected && keyboard) gs_ui_round(ui, (gs_rect){ in.x, rows.y + k * row_h + 2, in.w, row_h - 4 }, 6, BORDER);
             gs_rect row = gs_inset((gs_rect){ in.x, rows.y + k * row_h, in.w, row_h }, 8);
             // (held on for half a second: muted, or unmuted, and not opened)
             if (finger.down && !finger.moved && !finger.held && SDL_GetTicks() - finger.at >= LONG_PRESS_MS && gs_rect_contains(row, finger.x, finger.y))
                 toggle_muted(a, c->who), finger.held = true;
-            if (k == selected && rows.activated && !finger.held) chosen = c->who;
             int *unseen = unread_of(a, c->who, false);
             if (unseen && *unseen) {
                 char count_text[16];
@@ -1922,7 +1927,7 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
             gs_ui_text(ui, gs_cut_top(&row, small * 1.4f), preview, small, DIM, -1);
         }
         gs_ui_list_end(ui);
-        if (gs_ui_key(ui, SDLK_RETURN, 0)) chosen = shown[0].who;
+        if (gs_ui_key(ui, SDLK_RETURN, 0)) chosen = shown[selected].who;
     }
     if (chosen) open_conversation(a, chosen), done = true;
     if (done) a->picking = false, typed[0] = 0, selected = 0;
