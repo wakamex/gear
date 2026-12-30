@@ -1779,14 +1779,15 @@ static int topics(app *a, topic *out, int max) {
     return n;
 }
 
-// The next conversation in the list after the open one, going round, with replies unseen.
-static bool next_unread(app *a, char *out, size_t size) {
+// The next conversation in the list after the open one (`step` 1) or before it (-1), going round, with
+// replies unseen, passing muted ones by.
+static bool next_unread(app *a, int step, char *out, size_t size) {
     static topic list[256];
-    int n = topics(a, list, 256), at = 0;
+    int n = topics(a, list, 256), at = step > 0 ? -1 : n;  // (from "all", which is not in the list: from its start or end)
     for (int i = 0; i < n; i++)
         if (!SDL_strcmp(list[i].who, a->open)) at = i;
     for (int k = 1; k <= n; k++) {
-        const char *who = list[(at + k) % n].who;
+        const char *who = list[(at + k * step + 2 * n) % n].who;
         int *unseen = unread_of(a, who, false);
         if (unseen && *unseen && SDL_strcmp(who, a->open) && !is_muted(a, who)) return SDL_strlcpy(out, who, size), true;
     }
@@ -2221,6 +2222,10 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     }
     if (!preview) gp_rich_end(ui);
     if (!shown && (preview || !(a->said && *a->said))) gs_ui_text(ui, (gs_rect){ page.x, y, page.w, px * 2 }, "what you say and the replies show here", small, DIM, -1);
+    // (Page Up and Page Down wherever the pointer is, taken here before the page would take them only under it)
+    int pages = 0;
+    while (!preview && gs_ui_key(ui, SDLK_PAGEDOWN, 0)) pages++;
+    while (!preview && gs_ui_key(ui, SDLK_PAGEUP, 0)) pages--;
     gs_ui_page_end(ui, y + short_of);
     if (short_of) gs_ui_page_scroll_to(ui, id, gs_ui_page_scroll(ui, id) + short_of, false);
     heights[preview] = y - page.y, newest_at[preview] = newest - page.y;
@@ -2231,6 +2236,11 @@ static void conversation(gs_ui *ui, app *a, gs_rect r, const char *key) {
     if (!preview && at_end) unseen_below = 0;
     if (fresh || *last_count < 0) gs_ui_page_scroll_to(ui, id, (newest - page.y), *last_count >= 0);
     if (!preview && to_newest) gs_ui_page_scroll_to(ui, id, SDL_max(0, heights[0] - r.h), true), to_newest = false, unseen_below = 0;
+    if (pages) {
+        float end = SDL_max(0, heights[0] - r.h);
+        gs_ui_page_scroll_to(ui, id, SDL_clamp(SDL_min(gs_ui_page_scroll(ui, id), end) + pages * r.h * 0.9f, 0, end), false);
+        a->following = false;
+    }
     // Following what is heard: each new sentence glides to a third of the way down.
     static float followed = -1;  // (where in the page, which the screen's place of the mark is not while it glides)
     if (!preview && a->following && a->mark_y >= 0 && SDL_fabsf(a->mark_y - page.y - followed) > 1) {
@@ -2527,7 +2537,7 @@ static void talk_screen(gs_ui *ui, app *a, gs_rect area, float t, const char *ke
         char next[128];
         // (taken a little beyond it above, below and to the right, and not toward the name)
         gs_rect hit = { badge.x, badge.y - 8, badge.w + 8, badge.h + 16 };
-        if (!preview && gs_ui_clicked(ui, hit) && next_unread(a, next, sizeof next)) open_conversation(a, next), to_next = true;
+        if (!preview && gs_ui_clicked(ui, hit) && next_unread(a, 1, next, sizeof next)) open_conversation(a, next), to_next = true;
     }
     if (!preview && !to_next && gs_ui_clicked(ui, who)) {
         a->picking = true;
@@ -3600,10 +3610,11 @@ int main(int argc, char **argv) {
                     continue;
                 }
                 // Alt+Up and Alt+Down go to the conversation before and after the open one in the list, as a
-                // swipe does, wherever the keyboard is.
+                // swipe does, wherever the keyboard is; with Shift, to the next one that way with replies unseen.
                 if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_UP || e.key.key == SDLK_DOWN) && (e.key.mod & SDL_KMOD_ALT) && !a.setup && !a.viewing) {
                     char to[128];
-                    if (beside(&a, e.key.key == SDLK_DOWN ? 1 : -1, to, sizeof to)) a.picking = false, open_conversation(&a, to), gs_ui_focus(ui, "compose");
+                    int step = e.key.key == SDLK_DOWN ? 1 : -1;
+                    if ((e.key.mod & SDL_KMOD_SHIFT ? next_unread : beside)(&a, step, to, sizeof to)) a.picking = false, open_conversation(&a, to), gs_ui_focus(ui, "compose");
                     continue;
                 }
                 // A file dropped on the window, or an image the phone's keyboard puts in, goes with the next
