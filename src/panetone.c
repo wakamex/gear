@@ -137,14 +137,16 @@ static line *parse(const char *json, size_t n) {
         if (!SDL_strchr(gs_json_str(gs_json_get(a, "id"), ""), '\t') && SDL_strlen(p->actions) + SDL_strlen(one) < sizeof p->actions)
             SDL_strlcat(p->actions, one, sizeof p->actions);
     }
-    // Its pictures and videos (MP4), where Panetone keeps them, for the clients to show.
+    // Its pictures, videos (MP4) and sounds, where Panetone keeps them, for the clients to show and play.
     for (gs_jv f = gs_json_first(gs_json_get(o, "attachments")); f; f = gs_json_next(f)) {
         const char *path = gs_json_str(gs_json_get(f, "path"), ""), *name = gs_json_str(gs_json_get(f, "name"), "");
         const char *dot = SDL_strrchr(name, '.');
-        bool picture = dot && (!SDL_strcasecmp(dot, ".png") || !SDL_strcasecmp(dot, ".jpg") || !SDL_strcasecmp(dot, ".jpeg") || !SDL_strcasecmp(dot, ".mp4"));
+        static const char *const kinds[] = { ".png", ".jpg", ".jpeg", ".mp4", ".mp3", ".m4a", ".aac", ".ogg", ".opus" };
+        bool shown = false;
+        for (size_t i = 0; dot && i < SDL_arraysize(kinds); i++) shown |= !SDL_strcasecmp(dot, kinds[i]);
         char one[1100];
         SDL_snprintf(one, sizeof one, "%s\t%s\n", path, name);
-        if (picture && *path && !SDL_strpbrk(path, "\t\n") && !SDL_strpbrk(name, "\t\n") && SDL_strlen(p->files) + SDL_strlen(one) < sizeof p->files)
+        if (shown && *path && !SDL_strpbrk(path, "\t\n") && !SDL_strpbrk(name, "\t\n") && SDL_strlen(p->files) + SDL_strlen(one) < sizeof p->files)
             SDL_strlcat(p->files, one, sizeof p->files);
     }
     // The text, and each attachment by name (the file stays on the computer).

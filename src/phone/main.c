@@ -10,6 +10,7 @@
 #include "gs_image.h"
 #include "gs_jobs.h"
 #include "gs_movie.h"
+#include "gs_sound.h"
 #include "gs_json.h"
 #include "gs_notify.h"
 #include "gs_mix.h"
@@ -913,6 +914,83 @@ static void watch_video(app *a, const char *path, const char *name) {
     SDL_free(a->viewing), a->viewing = SDL_strdup(path), a->viewing_video = true, a->viewing_picture = false;
 }
 
+// A message's file is a sound gesso plays, by its name.
+static bool is_sound(const char *name) {
+    static const char *const kinds[] = { ".mp3", ".m4a", ".aac", ".ogg", ".opus" };
+    const char *dot = SDL_strrchr(name, '.');
+    for (size_t i = 0; dot && i < SDL_arraysize(kinds); i++)
+        if (!SDL_strcasecmp(dot, kinds[i])) return true;
+    return false;
+}
+
+// The one sound being played, under its message: asked of the computer when its row is first tapped,
+// and kept until another is.
+static struct {
+    char path[1100];
+    void *bytes;
+    size_t len;
+    gs_sound *sound;
+    bool failed;
+} the_sound;
+
+static bool sound_playing(void) { return the_sound.sound && gs_sound_playing(the_sound.sound); }
+static void stop_speaking(app *a);
+
+static void play_sound(app *a, const char *path) {
+    // (what is being read aloud stops, not to be heard over it)
+    if (a->saying || a->mood == SPEAKING) gp_link_send(a->link, 'X', NULL, 0), stop_speaking(a), a->mood = IDLE;
+    if (!SDL_strcmp(the_sound.path, path) && the_sound.sound) { gs_sound_play(the_sound.sound, !gs_sound_playing(the_sound.sound)); return; }
+    if (the_sound.sound) gs_mix_remove(gs_sound_render, the_sound.sound), gs_sound_free(the_sound.sound);
+    SDL_free(the_sound.bytes);
+    SDL_zero(the_sound);
+    if (!a->link || gp_link_status(a->link, NULL, 0) != GP_OPEN) return;
+    SDL_strlcpy(the_sound.path, path, sizeof the_sound.path);
+    gp_link_send(a->link, 'I', path, (uint32_t)SDL_strlen(path));
+}
+
+// The sound asked for has come: played at once, its bytes kept for gesso to read.
+static void sound_come(const void *data, size_t len) {
+    the_sound.bytes = SDL_malloc(len ? len : 1), the_sound.len = len;
+    if (the_sound.bytes) SDL_memcpy(the_sound.bytes, data, len);
+    the_sound.sound = the_sound.bytes ? gs_sound_open(the_sound.bytes, len, MIX_RATE) : NULL;
+    the_sound.failed = !the_sound.sound;
+    if (the_sound.sound) gs_mix_add(gs_sound_render, the_sound.sound), gs_sound_play(the_sound.sound, true);
+}
+
+// A sound's row under its message: a tap plays and pauses it, and once it has come, a slider under its
+// name shows how far it is and moves it. Returns its height.
+static float sound_row(gs_ui *ui, app *a, const char *path, const char *name, float x, float y, float w, bool draw, bool live_controls) {
+    gs_sound *s = SDL_strcmp(the_sound.path, path) ? NULL : the_sound.sound;
+    bool asked = !SDL_strcmp(the_sound.path, path);
+    gs_rect r = { x, y, w, px * (s ? 3.8f : 2.2f) };
+    if (!draw) return r.h;
+    gs_rect top = { r.x, r.y, r.w, px * 2.2f };
+    gs_ui_round(ui, r, 6, RAISED);
+    gs_ui_outline(ui, r, 6, 1, live_controls && gs_ui_hovered(ui, top) ? ACCENT : BORDER);
+    char time[64] = "";
+    bool playing = s && gs_sound_playing(s);
+    if (s) {
+        int now = (int)gs_sound_position(s), all = (int)(gs_sound_length(s) + 0.5);
+        SDL_snprintf(time, sizeof time, "%d:%02d / %d:%02d", now / 60, now % 60, all / 60, all % 60);
+    } else if (asked) SDL_strlcpy(time, the_sound.failed ? "cannot play it" : "loading", sizeof time);
+    gs_rect line = gs_inset(top, 8);
+    float time_w = *time ? gs_ui_text(ui, line, time, small, the_sound.failed && asked ? OVER : DIM, 1) + 10 : 0;
+    // (the pause sign drawn, as fonts have it as a coloured emoji)
+    float bar_w = px * 0.22f, bar_h = px * 0.8f, bar_y = line.y + (line.h - bar_h) / 2;
+    if (playing) gs_ui_fill(ui, (gs_rect){ line.x + 1, bar_y, bar_w, bar_h }, TEXT), gs_ui_fill(ui, (gs_rect){ line.x + 1 + bar_w * 2, bar_y, bar_w, bar_h }, TEXT);
+    else gs_ui_text(ui, line, "\u25b6", px, TEXT, -1);
+    gs_ui_text(ui, (gs_rect){ line.x + px * 1.6f, line.y, line.w - time_w - px * 1.6f, line.h }, name, px, TEXT, -1);
+    if (live_controls && gs_ui_clicked(ui, top)) play_sound(a, path);
+    if (s) {
+        float at = (float)gs_sound_position(s), all = (float)gs_sound_length(s);
+        gs_rect bar = { r.x + 10, r.y + px * 2.1f, r.w - 20, px * 1.4f };
+        if (!live_controls) gs_ui_progress(ui, (gs_rect){ bar.x, bar.y + bar.h / 2 - 2, bar.w, 4 }, all > 0 ? at / all : 0);
+        else if (gs_ui_slider(ui, bar, path, &at, 0, all)) gs_sound_seek(s, at);
+        if (playing) gs_ui_wake(ui, 100);
+    }
+    return r.h;
+}
+
 static SDL_Renderer *avatar_ren;
 
 // A piece of a picture come: kept until the last, which puts it in the cache.
@@ -931,6 +1009,11 @@ static void picture_piece(app *a, const char *data, uint32_t len, bool last) {
         if (the_video.bytes) SDL_memcpy(the_video.bytes, coming + name + 1, the_video.len);
         the_video.movie = the_video.bytes ? gs_movie_open(the_video.bytes, the_video.len, avatar_ren, gs_mix_rate()) : NULL;
         the_video.failed = !the_video.movie;
+        SDL_free(coming), coming = NULL, coming_len = 0;
+        return;
+    }
+    if (!SDL_strcmp(coming, the_sound.path) && !the_sound.bytes) {
+        sound_come(coming + name + 1, coming_len - name - 1);
         SDL_free(coming), coming = NULL, coming_len = 0;
         return;
     }
@@ -966,6 +1049,7 @@ static float message_pictures(gs_ui *ui, app *a, const entry *e, float x, float 
             h += r.h + 6;
             continue;
         }
+        if (is_sound(name)) { h += sound_row(ui, a, path, name, x, y + h, w, draw, live_controls) + 6; continue; }
         int pw, ph;
         if (!pictures || !have_picture(path)) {
             if (pictures) ask_picture(a, path);
@@ -3352,6 +3436,17 @@ int main(int argc, char **argv) {
                 if (next) a.lines[0].start = (int)(heard - t), a.lines[0].end = (int)(next - t), a.lines[0].at = 0, a.line_count = 1, a.lines_of = t;
                 break;
             }
+    if (shot && !SDL_strcmp(argv[3], "sound")) {  // (an agent's message with two sounds attached, the first, GEAR_SOUND's file, come and playing)
+        const char *path = SDL_getenv("GEAR_SOUND");
+        char files[2400];
+        SDL_snprintf(files, sizeof files, "%s\tvarro-owen.mp3\nother\ta voice note with a long name that does not fit.ogg\n", path ? path : "none");
+        remember(&a, "The attached file has the four voices.\n[attached: varro-owen.mp3]", "machinegod", "23:12", false);
+        a.history[a.count - 1].files = SDL_strdup(files);
+        SDL_strlcpy(a.open, "machinegod", sizeof a.open);
+        size_t n = 0;
+        void *bytes = path ? SDL_LoadFile(path, &n) : NULL;
+        if (bytes) SDL_strlcpy(the_sound.path, path, sizeof the_sound.path), sound_come(bytes, n), SDL_free(bytes);
+    }
     if (shot && !SDL_strncmp(argv[3], "picture", 7)) {  // (an agent's message with a picture attached, the picture here already; "pictureview", it whole)
         char path[1100], files[1200];
         SDL_snprintf(path, sizeof path, "%savatars/cactus-rest.png", SDL_GetBasePath());
@@ -3377,12 +3472,14 @@ int main(int argc, char **argv) {
         // woken by any frame from the computer.
         // (whether the computer's frame woke the wait just ended, for the minute's count below)
         int was_woken = SDL_SetAtomicInt(&woken, 0);
+        // (a reply read aloud pauses a sound being played, not to be heard over it)
+        if (a.mood == SPEAKING && sound_playing()) gs_sound_play(the_sound.sound, false);
         // The speaker's stream closed after 10 s with nothing to play, and opened again when there is: an
         // open one is fed silence all the while, which keeps the phone's audio hardware awake and its
         // processor from sleeping. (Kept open while listening, whose echo cancelling reads what plays.)
         static bool sound_open = true;
         static Uint64 sound_at;
-        if (speech_left(&a) > 0 || a.saying || a.mood == SPEAKING || a.mic || a.always || the_video.sounding) {
+        if (speech_left(&a) > 0 || a.saying || a.mood == SPEAKING || a.mic || a.always || the_video.sounding || sound_playing()) {
             sound_at = SDL_GetTicks();
             if (!sound_open) sound_open = gs_mix_open(MIX_RATE);
         } else if (sound_open && SDL_GetTicks() - sound_at > 10000) gs_mix_close(), sound_open = false;
@@ -3390,7 +3487,7 @@ int main(int argc, char **argv) {
         // one sentence and the next: Android Auto plays the phone's sound in the car only for the app that
         // holds it. (Not while only listening, as other apps' sound stays paused while it is held.)
         static Uint64 heard_at;
-        if (speech_left(&a) > 0 || a.saying || a.mood == SPEAKING || the_video.sounding) heard_at = SDL_GetTicks(), gs_mix_focus(true);
+        if (speech_left(&a) > 0 || a.saying || a.mood == SPEAKING || the_video.sounding || sound_playing()) heard_at = SDL_GetTicks(), gs_mix_focus(true);
         else if (SDL_GetTicks() - heard_at > 1000) gs_mix_focus(false);
         bool lively = a.holding || a.pressing || a.mood == LISTENING || a.mood == SPEAKING || sw.settling || sw.axis || a.left >= 0 || speech_left(&a) > 0 ||
                       (a.always && a.mic);
