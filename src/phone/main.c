@@ -1802,13 +1802,18 @@ static bool next_unread(app *a, int step, char *out, size_t size) {
     return false;
 }
 
-// How well a conversation matches what is typed: 0 not at all, 2 at the start of its name or its
-// agent's, 1 inside.
+// How well a conversation matches what is typed: by its own name before its agent's, which many can
+// share the start of ("ghost_claude2"); in each at the start before inside, and its whole name first of
+// all. 0 not at all.
+enum { TOPIC_RANKS = 5 };
 static int topic_rank(app *a, const topic *c, const char *typed) {
     const char *name = c->agent >= 0 ? a->agents[c->agent][0] : "";
     size_t n = SDL_strlen(typed);
-    if (!n || !SDL_strncasecmp(c->who, typed, n) || !SDL_strncasecmp(name, typed, n)) return 2;
-    return SDL_strcasestr(c->who, typed) || SDL_strcasestr(name, typed) ? 1 : 0;
+    if (!n || !SDL_strcasecmp(c->who, typed)) return TOPIC_RANKS;
+    if (!SDL_strncasecmp(c->who, typed, n)) return 4;
+    if (SDL_strcasestr(c->who, typed)) return 3;
+    if (!SDL_strncasecmp(name, typed, n)) return 2;
+    return SDL_strcasestr(name, typed) ? 1 : 0;
 }
 
 // Where the list was drawn, and whether a tap went down and up outside it, which closes it.
@@ -1829,7 +1834,7 @@ static void picker(gs_ui *ui, app *a, gs_rect area) {
     enum { MOST = HISTORY < 256 ? HISTORY : 256 };
     static topic all[MOST], shown[MOST];
     int count = topics(a, all, MOST), n = 0;
-    for (int best = 2; best >= 1; best--)
+    for (int best = TOPIC_RANKS; best >= 1; best--)
         for (int i = 0; i < count; i++)
             if (topic_rank(a, &all[i], typed) == best) shown[n++] = all[i];
     // The order is kept while the list is open and the search unchanged: a message coming meanwhile
