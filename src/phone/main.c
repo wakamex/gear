@@ -1804,16 +1804,20 @@ static bool next_unread(app *a, int step, char *out, size_t size) {
 
 // How well a conversation matches what is typed: by its own name before its agent's, which many can
 // share the start of ("ghost_claude2"); in each at the start before inside, and its whole name first of
-// all. 0 not at all.
-enum { TOPIC_RANKS = 5 };
+// all. Last, by letters of its own name in order with others between ("mgod" for "machinegod").
+// 0 not at all.
+enum { TOPIC_RANKS = 6 };
 static int topic_rank(app *a, const topic *c, const char *typed) {
     const char *name = c->agent >= 0 ? a->agents[c->agent][0] : "";
     size_t n = SDL_strlen(typed);
     if (!n || !SDL_strcasecmp(c->who, typed)) return TOPIC_RANKS;
-    if (!SDL_strncasecmp(c->who, typed, n)) return 4;
-    if (SDL_strcasestr(c->who, typed)) return 3;
-    if (!SDL_strncasecmp(name, typed, n)) return 2;
-    return SDL_strcasestr(name, typed) ? 1 : 0;
+    if (!SDL_strncasecmp(c->who, typed, n)) return 5;
+    if (SDL_strcasestr(c->who, typed)) return 4;
+    if (!SDL_strncasecmp(name, typed, n)) return 3;
+    if (SDL_strcasestr(name, typed)) return 2;
+    for (const char *x = c->who; *x && *typed; x++)
+        if (SDL_tolower((unsigned char)*x) == SDL_tolower((unsigned char)*typed)) typed++;
+    return *typed ? 0 : 1;
 }
 
 // Where the list was drawn, and whether a tap went down and up outside it, which closes it.
