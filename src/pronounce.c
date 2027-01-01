@@ -82,27 +82,30 @@ static bool letter(char c) { return SDL_isalpha((unsigned char)c); }  // (so "pr
 
 static SDL_Process *redreed;
 static bool redreed_missing;  // (it did not start: not tried again)
-static bool redreed_model, redreed_rules;  // (started with its model; the model failed it, so the rules alone)
+static bool redreed_model;    // (started with its model)
 enum { MOST_SAID = 256 };
 typedef struct { int from, to; char say[32]; } said;  // the text's bytes from..to, to be written as `say`
 
 static void redreed_stop(void) {
-    if (redreed) SDL_KillProcess(redreed, true), SDL_DestroyProcess(redreed), redreed = NULL;
+    // (waited for, or it stays behind as a zombie)
+    if (redreed) SDL_KillProcess(redreed, true), SDL_WaitProcess(redreed, true, NULL), SDL_DestroyProcess(redreed), redreed = NULL;
 }
 
 // Each word of `text` redreed spells as it is said, into `out` in order; the count, 0 when redreed cannot
-// say (under the lock).
-static int redreed_says(const char *text, said *out) {
+// say (under the lock). One that fails is started again for the next text, always with its model: a
+// computer too busy to answer in time, or one that ran out of memory, costs the one text and no more.
+static int redreed_answer(const char *text, said *out, bool with_model) {
     if (redreed_missing) return 0;
     if (!redreed) {
         char path[1200];
-        const char *base = SDL_GetBasePath();
-        SDL_snprintf(path, sizeof path, "%sredreed", base ? base : "");
+        const char *base = SDL_GetBasePath(), *other = SDL_getenv("GEAR_REDREED");
+        if (other && *other) SDL_strlcpy(path, other, sizeof path);
+        else SDL_snprintf(path, sizeof path, "%sredreed", base ? base : "");
         // (its language model, in the models folder, answers where it is sure, and the rules elsewhere)
         char model[1200] = "";
         const char *dir = gear_models_dir();
         if (dir) gear_model_path(dir, GEAR_MODEL_READ, model, sizeof model);
-        redreed_model = !redreed_rules && dir && SDL_GetPathInfo(model, NULL);
+        redreed_model = with_model && dir && SDL_GetPathInfo(model, NULL);
         const char *args[] = { path, "--spans", redreed_model ? "--model" : NULL, model, NULL };
         SDL_PropertiesID p = SDL_CreateProperties();
         SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
@@ -123,18 +126,25 @@ static int redreed_says(const char *text, said *out) {
     SDL_free(line);
     char answer[8192];
     size_t got = 0;
+    bool late = false;
     for (Uint64 since = SDL_GetTicks(); ok && (!got || answer[got - 1] != '\n');) {
         if (got == sizeof answer - 1) { ok = false; break; }
+        late = SDL_GetTicks() - since > 5000;  // (before looking: an answer that came while gear itself was held up counts)
         size_t k = SDL_ReadIO(out_io, answer + got, 1);
         if (k) { got += k; continue; }
-        if (SDL_GetIOStatus(out_io) != SDL_IO_STATUS_NOT_READY || SDL_GetTicks() - since > 5000) ok = false;  // (2.15 s at most seen, with the computer busy)
+        if (SDL_GetIOStatus(out_io) != SDL_IO_STATUS_NOT_READY) ok = late = false;
+        else if (late) ok = false;
         else SDL_Delay(1);
     }
-    if (!ok) {  // (started again next time, or at once by the rules alone if its model was what failed)
-        SDL_Log(redreed_model ? "redreed stopped with its model %s: the rules alone from now" : "redreed stopped: \"read\" is said as written", gear_model_info(GEAR_MODEL_READ)->name);
+    if (!ok) {
+        // (ended by itself with its model, which may be damaged: this text by the rules alone)
+        bool rules = redreed_model && !late;
+        SDL_Log("redreed %s: this text is said %s", late ? "did not answer in 5 s" : "stopped", rules ? "by its rules alone" : "as written");
         redreed_stop();
-        if (redreed_model) return redreed_rules = true, redreed_says(text, out);
-        return 0;
+        if (!rules) return 0;
+        int count = redreed_answer(text, out, false);
+        redreed_stop();
+        return count;
     }
     answer[got] = 0;
     // START END SPELLING triples, in order through the text.
@@ -154,6 +164,8 @@ static int redreed_says(const char *text, said *out) {
     }
     return count;
 }
+
+static int redreed_says(const char *text, said *out) { return redreed_answer(text, out, true); }
 
 void gear_pronounce_start(void) {
     said says[MOST_SAID];

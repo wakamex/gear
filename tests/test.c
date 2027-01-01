@@ -584,6 +584,53 @@ static void test_pronounce(const char *tmp) {
     SDL_unsetenv_unsafe("XDG_DATA_HOME");
 }
 
+// A redreed that does not answer in time, or that ends, costs that text its spellings and no more: the next
+// has them from one started again, with its model as the first was, and none is left as a zombie.
+static void test_redreed_again(const char *tmp) {
+#ifdef __linux__
+    char script[1200], log[1200], text[4096];
+    SDL_snprintf(script, sizeof script, "%sredreed-stand-in", tmp);
+    SDL_snprintf(log, sizeof log, "%sredreed-starts", tmp);
+    SDL_RemovePath(log);
+    // (each start writes its number and whether it has a model; "late" gets no answer, "end" ends it, and
+    // any other line has its first four letters spelled)
+    SDL_snprintf(text, sizeof text,
+                 "#!/bin/sh\necho \"$$ ${2:-none}\" >> '%s'\n"
+                 "while read -r line; do case $line in late*) ;; end*) exit 1 ;; *) echo '0 4 lyve' ;; esac; done\n", log);
+    CHECK(SDL_SaveFile(script, text, SDL_strlen(text)) && !chmod(script, 0700));
+    SDL_setenv_unsafe("GEAR_REDREED", script, 1);
+    static const struct { const char *text, *said; } of[] = {
+        { "live now", "lyve now" }, { "late now", "late now" }, { "live now", "lyve now" }, { "end now", "end now" }, { "live now", "lyve now" },
+    };
+    for (size_t i = 0; i < SDL_arraysize(of); i++) {
+        char *said = gear_pronounce(GEAR_BOOK_OWEN, of[i].text);
+        CHECK(!SDL_strcmp(said, of[i].said));
+        SDL_free(said);
+    }
+    char *starts = SDL_LoadFile(log, NULL), *rest = starts, first[16] = "";
+    CHECK(starts != NULL);
+    int count = 0, alive = 0, same = 0;
+    for (char *line; starts && (line = SDL_strtok_r(rest, "\n", &rest));) {
+        char *model, proc[64];
+        SDL_snprintf(proc, sizeof proc, "/proc/%ld", SDL_strtol(line, &model, 10));
+        if (!count++) SDL_strlcpy(first, model, sizeof first);
+        same += !SDL_strcmp(model, first);
+        alive += SDL_GetPathInfo(proc, NULL);  // (a zombie is there too)
+    }
+    // (with a model, the text that ended it is asked once more of the rules alone)
+    bool model = !SDL_strcmp(first, " --model");
+    CHECK(same == 3 && count == (model ? 4 : 3) && alive == 1);
+    SDL_free(starts);
+    // (the stand-in is gone for the tests after this one)
+    SDL_RemovePath(script);
+    SDL_free(gear_pronounce(GEAR_BOOK_OWEN, "end now"));
+    SDL_unsetenv_unsafe("GEAR_REDREED");
+    SDL_RemovePath(log);
+#else
+    (void)tmp;
+#endif
+}
+
 // An agent found by its own name comes without its tab's title, which is looked for only when no agent
 // has the name: left empty, never whatever its memory held (which then named its conversation).
 static void test_agent_tab_empty(const char *tmp) {
@@ -664,6 +711,7 @@ int main(int argc, char **argv) {
     test_listen();
     test_speakable();
     test_speakable_map();
+    test_redreed_again(tmp);  // (first, as a redreed that is missing is not looked for again)
     test_pronounce(tmp);
     test_speech();
     test_wav(tmp);
