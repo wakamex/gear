@@ -229,14 +229,14 @@ static bool kale_say(server *s, const char *sentence, job *j) {
     Uint8 count[4];
     if (!in || !out || !pipe_io(in, (void *)sentence, SDL_strlen(sentence), true) || !pipe_io(in, "\n", 1, true) || !pipe_io(out, count, 4, false)) {
         SDL_Log("gear-kale stopped: %s", SDL_GetError());
-        SDL_KillProcess(s->kale, true), SDL_DestroyProcess(s->kale), s->kale = NULL;  // (started again for the next sentence)
+        SDL_KillProcess(s->kale, true), SDL_WaitProcess(s->kale, true, NULL), SDL_DestroyProcess(s->kale), s->kale = NULL;  // (started again for the next sentence)
         return false;
     }
     Uint32 n = (Uint32)count[0] | (Uint32)count[1] << 8 | (Uint32)count[2] << 16 | (Uint32)count[3] << 24;
     float piece[4800];
     for (Uint32 done = 0; done < n;) {
         int k = (int)SDL_min(n - done, (Uint32)SDL_arraysize(piece));
-        if (!pipe_io(out, piece, (size_t)k * sizeof *piece, false)) { SDL_KillProcess(s->kale, true), SDL_DestroyProcess(s->kale), s->kale = NULL; return done > 0; }
+        if (!pipe_io(out, piece, (size_t)k * sizeof *piece, false)) { SDL_KillProcess(s->kale, true), SDL_WaitProcess(s->kale, true, NULL), SDL_DestroyProcess(s->kale), s->kale = NULL; return done > 0; }
         on_chunk(piece, k, j);  // (gives up sending once a stop came, the rest still read, to keep in step)
         done += (Uint32)k;
     }
