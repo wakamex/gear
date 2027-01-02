@@ -26,6 +26,8 @@
 #include "link.h"
 #include "rich.h"
 
+#define TEXT_LEAST 0.5f  // (the text sizes to choose from, the platform's own in their middle)
+#define TEXT_MOST 1.5f
 enum { MIX_RATE = 48000, MIC_RATE = 16000, SPEECH_RATE = 24000, MAX_AGENTS = 200 };
 
 static SDL_FColor hex(Uint32 c) { return (SDL_FColor){ (float)(c >> 16 & 255) / 255, (float)(c >> 8 & 255) / 255, (float)(c & 255) / 255, 1 }; }
@@ -75,7 +77,7 @@ typedef struct {
     bool always;          // always on: listening without holding, the computer finding the messages
     int read;             // which new messages are read aloud: READ_REPLIES, READ_OPEN or READ_ALL
     float volume;         // of what the app plays, 0 to 2 (kept here, for this device)
-    float text_size;      // the text's size against the platform's own, 0.7 to 1.6 (kept here, for this device)
+    float text_size;      // the text's size against the platform's own, TEXT_LEAST to TEXT_MOST (kept here, for this device)
     bool debug;           // every touch, key, keyboard call and the box's text sent to phone-debug.log as they come
                           // ("debug=1" in settings.txt, for finding a fault: they cost the phone's processor)
     bool compact;         // the character tucked away, small at the left of the box to type in
@@ -191,7 +193,7 @@ static void load_settings(app *a) {
         else if (!SDL_strcmp(line, "always")) a->always = *v == '1';
         else if (!SDL_strcmp(line, "read")) a->read = SDL_clamp(SDL_atoi(v), 0, 2);
         else if (!SDL_strcmp(line, "volume")) a->volume = SDL_clamp((float)SDL_atof(v), 0, 2);
-        else if (!SDL_strcmp(line, "text_size")) a->text_size = SDL_clamp((float)SDL_atof(v), 0.7f, 1.6f);
+        else if (!SDL_strcmp(line, "text_size")) a->text_size = SDL_clamp((float)SDL_atof(v), TEXT_LEAST, TEXT_MOST);
         else if (!SDL_strcmp(line, "debug")) a->debug = *v == '1';
         else if (!SDL_strcmp(line, "compact")) a->compact = *v == '1';
         else if (!SDL_strcmp(line, "avatar")) SDL_strlcpy(a->avatar, v, sizeof a->avatar);
@@ -3078,7 +3080,7 @@ static void setup_screen(gs_ui *ui, app *a, gs_rect area) {
     SDL_snprintf(size, sizeof size, "text size: %.0f%%", a->text_size * 100);
     gs_ui_text(ui, gs_cut_top(&r, small * 1.6f), size, small, DIM, -1);
     float size_was = a->text_size;
-    gs_ui_slider(ui, gs_cut_top(&r, row), "text size", &a->text_size, 0.7f, 1.6f);
+    gs_ui_slider(ui, gs_cut_top(&r, row), "text size", &a->text_size, TEXT_LEAST, TEXT_MOST);
     a->text_size = SDL_roundf(a->text_size * 20) / 20;  // (in steps of 5%)
     if (a->text_size != size_was) set_text_size(ui, a, a->text_size), save_settings(a);
     // The computer's settings, shared by every device: always-on's countdown, and the recognition model.
