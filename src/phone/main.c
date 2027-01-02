@@ -3517,10 +3517,27 @@ int main(int argc, char **argv) {
         } else if (sound_open && SDL_GetTicks() - sound_at > 10000) gs_mix_close(), sound_open = false;
         // Audio focus while speech or a video's sound plays, and a second after, so it is kept between
         // one sentence and the next: Android Auto plays the phone's sound in the car only for the app that
-        // holds it. (Not while only listening, as other apps' sound stays paused while it is held.)
-        static Uint64 heard_at;
-        if (speech_left(&a) > 0 || a.saying || a.mood == SPEAKING || the_video.sounding || sound_playing()) heard_at = SDL_GetTicks(), gs_mix_focus(true);
-        else if (SDL_GetTicks() - heard_at > 1000) gs_mix_focus(false);
+        // holds it, and there it is taken whole. (Not while only listening, as other apps' sound stays paused while it is held.)
+        // Each time, phone-debug.log is told whether Android gave it, and two seconds on where the sound goes.
+        static Uint64 heard_at, asked_at, route_at;
+        static bool focused;
+        if (speech_left(&a) > 0 || a.saying || a.mood == SPEAKING || the_video.sounding || sound_playing()) {
+            heard_at = SDL_GetTicks();
+            if (!focused && (!asked_at || heard_at - asked_at > 1000)) {  // (refused: asked again each second)
+                if (!asked_at) route_at = heard_at;
+                asked_at = heard_at;
+                focused = gs_mix_focus(true);
+            }
+        } else if (SDL_GetTicks() - heard_at > 1000) gs_mix_focus(false), focused = false, asked_at = route_at = 0;
+#ifdef SDL_PLATFORM_ANDROID
+        if (route_at && SDL_GetTicks() - route_at > 2000 && a.link) {
+            char route[64], line[160];
+            gs_mix_route(route, sizeof route);
+            int len = SDL_snprintf(line, sizeof line, "sound: %s, focus %s, to device types %s", gs_mix_in_car() ? "in a car" : "not in a car", focused ? "given" : "refused", route);
+            gp_link_send(a.link, 'D', line, (uint32_t)SDL_min(len, (int)sizeof line - 1));
+            route_at = 0;
+        }
+#endif
         bool lively = a.holding || a.pressing || a.mood == LISTENING || a.mood == SPEAKING || sw.settling || sw.axis || a.left >= 0 || speech_left(&a) > 0 ||
                       (a.always && a.mic);
         resting = !lively && a.mood != THINKING && SDL_GetTicks() - input_at > 30000;

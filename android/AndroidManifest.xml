@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- whether the phone is connected to a car (gesso's gs_mix_in_car) -->
+    <queries>
+        <provider android:authorities="androidx.car.app.connection" />
+    </queries>
     <application
         android:label="gear"
         android:icon="@mipmap/ic_launcher"

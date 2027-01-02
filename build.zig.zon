@@ -9,8 +9,8 @@
             .hash = "hearsay-0.0.0-qFXHiG2fAgANBlsfJKkZOq3yRzPO1a0kggWsZxrFiMgN",
         },
         .gesso = .{
-            .url = "git+https://github.com/wakamex/gesso.git#ad9c7d88e333610c09cf5bdad7fc8737366c114f",
-            .hash = "gesso-0.0.0-LFvUr4elTwABBtGqlwjhUulRCI4Rd_zk0TSLgnG-ZKct",
+            .url = "git+https://github.com/wakamex/gesso.git#ec04c999e6c63a841f8a95ff49b4d1225fde9b30",
+            .hash = "gesso-0.0.0-LFvUryN1UAD0ZDNa-Xvr7vMnhs1rIaASRrxsF6Zg8xAr",
         },
         .libssh2 = .{
             .url = "https://github.com/libssh2/libssh2/releases/download/libssh2-1.11.1/libssh2-1.11.1.tar.gz",
